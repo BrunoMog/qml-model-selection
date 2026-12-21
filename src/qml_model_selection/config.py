@@ -91,3 +91,98 @@ def load_synthetic_config(path: Path | str) -> SyntheticBenchmarkConfig:
     with cfg_path.open("r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh)
     return SyntheticBenchmarkConfig.model_validate(raw)
+
+
+class QuantumModelConfig(BaseModel):
+    """Configuration for a single quantum model (FQK, PQK, VQC std, or VQC re-uploading)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    config_id: str
+    paradigm: Literal["fqk", "pqk", "vqc_std", "vqc_reup"]
+    encoding_family: Literal["angle_ry", "zz_iqp", "amplitude"]
+    ansatz: Literal["none", "product", "he_linear", "strongly_entangling"] = "none"
+    n_layers: int = Field(default=0, ge=0)
+    vqc_epochs: int = Field(default=80, gt=0)
+    vqc_lr: float = Field(default=0.05, gt=0.0)
+    vqc_lr_min: float = Field(default=0.005, gt=0.0)
+    vqc_batch_size: int = Field(default=32, gt=0)
+    vqc_patience: int = Field(default=15, gt=0)
+    vqc_min_epochs: int = Field(default=5, gt=0)
+
+    @model_validator(mode="after")
+    def _validate_model_spec(self) -> QuantumModelConfig:
+        if self.paradigm in {"fqk", "pqk"}:
+            if self.ansatz != "none" or self.n_layers != 0:
+                raise ValueError(
+                    f"Kernel model '{self.config_id}' must have ansatz='none' and n_layers=0."
+                )
+        else:
+            if self.ansatz == "none" or self.n_layers <= 0:
+                raise ValueError(
+                    f"VQC model '{self.config_id}' requires ansatz!='none' and n_layers>0."
+                )
+            if self.paradigm == "vqc_reup" and self.encoding_family != "angle_ry":
+                raise ValueError(
+                    f"Re-uploading VQC '{self.config_id}' requires encoding_family='angle_ry'."
+                )
+        if self.vqc_lr_min > self.vqc_lr:
+            raise ValueError("vqc_lr_min must be <= vqc_lr.")
+        if self.vqc_min_epochs > self.vqc_epochs:
+            raise ValueError("vqc_min_epochs must be <= vqc_epochs.")
+        return self
+
+
+class ClassicalModelConfig(BaseModel):
+    """Configuration for a classical baseline model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    config_id: str
+    model_type: Literal["logreg", "rbf_svm", "rf"]
+
+
+class QuantumCatalogConfig(BaseModel):
+    """Catalog of quantum model configurations."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    spec_version: str
+    models: list[QuantumModelConfig] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_unique_ids(self) -> QuantumCatalogConfig:
+        ids = [m.config_id for m in self.models]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Duplicate config_id detected in quantum catalog.")
+        return self
+
+
+class ClassicalCatalogConfig(BaseModel):
+    """Catalog of classical baseline configurations."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    spec_version: str
+    models: list[ClassicalModelConfig] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_unique_ids(self) -> ClassicalCatalogConfig:
+        ids = [m.config_id for m in self.models]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Duplicate config_id detected in classical catalog.")
+        return self
+
+
+def load_quantum_catalog(path: Path | str) -> QuantumCatalogConfig:
+    """Load and validate a quantum model catalog YAML file."""
+    with Path(path).open("r", encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh)
+    return QuantumCatalogConfig.model_validate(raw)
+
+
+def load_classical_catalog(path: Path | str) -> ClassicalCatalogConfig:
+    """Load and validate a classical model catalog YAML file."""
+    with Path(path).open("r", encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh)
+    return ClassicalCatalogConfig.model_validate(raw)

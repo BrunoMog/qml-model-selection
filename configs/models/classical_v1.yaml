@@ -1,0 +1,9 @@
+spec_version: "v1.0.0"
+
+models:
+  - config_id: "classical_logreg"
+    model_type: "logreg"
+  - config_id: "classical_rbf_svm"
+    model_type: "rbf_svm"
+  - config_id: "classical_rf"
+    model_type: "rf"

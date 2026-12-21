@@ -1,0 +1,58 @@
+spec_version: "v1.0.0"
+
+models:
+  # Fidelity Quantum Kernels (3)
+  - config_id: "fqk_angle_ry"
+    paradigm: "fqk"
+    encoding_family: "angle_ry"
+  - config_id: "fqk_zz_iqp"
+    paradigm: "fqk"
+    encoding_family: "zz_iqp"
+  - config_id: "fqk_amplitude"
+    paradigm: "fqk"
+    encoding_family: "amplitude"
+
+  # Projected Quantum Kernels - 1-RDM (3)
+  - config_id: "pqk_angle_ry"
+    paradigm: "pqk"
+    encoding_family: "angle_ry"
+  - config_id: "pqk_zz_iqp"
+    paradigm: "pqk"
+    encoding_family: "zz_iqp"
+  - config_id: "pqk_amplitude"
+    paradigm: "pqk"
+    encoding_family: "amplitude"
+
+  # Standard VQCs - single encoding + ansatz L=2 (3)
+  - config_id: "vqc_std_angle_prod"
+    paradigm: "vqc_std"
+    encoding_family: "angle_ry"
+    ansatz: "product"
+    n_layers: 2
+  - config_id: "vqc_std_angle_he"
+    paradigm: "vqc_std"
+    encoding_family: "angle_ry"
+    ansatz: "he_linear"
+    n_layers: 2
+  - config_id: "vqc_std_amp_he"
+    paradigm: "vqc_std"
+    encoding_family: "amplitude"
+    ansatz: "he_linear"
+    n_layers: 2
+
+  # Data Re-uploading VQCs - interleaved scaled encoding + ansatz L=3 (3)
+  - config_id: "vqc_reup_ry_prod"
+    paradigm: "vqc_reup"
+    encoding_family: "angle_ry"
+    ansatz: "product"
+    n_layers: 3
+  - config_id: "vqc_reup_ry_he"
+    paradigm: "vqc_reup"
+    encoding_family: "angle_ry"
+    ansatz: "he_linear"
+    n_layers: 3
+  - config_id: "vqc_reup_ry_strong"
+    paradigm: "vqc_reup"
+    encoding_family: "angle_ry"
+    ansatz: "strongly_entangling"
+    n_layers: 3
