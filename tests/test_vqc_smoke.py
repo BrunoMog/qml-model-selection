@@ -138,7 +138,13 @@ def test_kernels_and_classical_have_zero_test_leakage() -> None:
     )
     for kid in ("fqk_zz_iqp", "pqk_zz_iqp"):
         assert k_clean[kid].best_inner_params == k_flip[kid].best_inner_params
-        assert k_clean[kid].diagnostics == k_flip[kid].diagnostics
+        diag_clean = {
+            k: v for k, v in k_clean[kid].diagnostics.items() if k != "shared_statevector_time_sec"
+        }
+        diag_flip = {
+            k: v for k, v in k_flip[kid].diagnostics.items() if k != "shared_statevector_time_sec"
+        }
+        assert diag_clean == diag_flip
         np.testing.assert_array_equal(k_clean[kid].y_score_test, k_flip[kid].y_score_test)
 
     c_cfg = ccat.models[0]  # classical_logreg

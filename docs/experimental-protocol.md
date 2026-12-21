@@ -91,6 +91,18 @@ Multiplicador de separabilidade: $s_{\text{sep}} = 1{,}0$ (`Média`) e $s_{\text
 
 Antes da Fase 1, executa-se uma calibração dedicada exclusivamente sobre **sementes de calibração disjuntas (`calibration_seed = 20260101 != master_seed`)** utilizando os 3 baselines clássicos sobre os perfis `P1_base_d4`, `P3_feat_noise_d4` e `P7_hard_d8`. Critério: melhor baseline clássico em `P1_base_d4` dentro de $\text{ROC-AUC} \in [0{,}85, 0{,}99]$ e queda mensurável em `P3` e `P7`. Qualquer ajuste de $\sigma_f$ é congelado em `configs/datasets/synthetic_v1.yaml` e documentado em tabela de *changelog* de calibração antes de qualquer execução com `master_seed`.
 
+##### Changelog de Calibração Isolada (`v1.0.1`, `calibration_seed = 20260101`, `12/12 PASS`)
+
+As 7 famílias restantes (`F01`, `F05`, `F07`, `F08`, `F09`, `F11`, `F12`) já atingiram `PASS` com os valores iniciais; apenas as 5 famílias com efeito teto (`P1 > 0.99`) foram recalibradas e congeladas em `configs/datasets/synthetic_v1.yaml`:
+
+| Família | `low / med / high` anterior | `low / med / high` calibrado | `P1` | `P3` | `P7` | `ΔP3` | `ΔP7` | Status |
+|---|---|---|---|---|---|---|---|---|
+| `F02 multimodal_blobs` | `0.65 / 0.95 / 1.35` | `1.65 / 2.05 / 2.75` | `0.9441` | `0.9219` | `0.6266` | `-0.0222` | `-0.3175` | PASS |
+| `F03 moons_embedded` | `0.15 / 0.28 / 0.45` | `0.38 / 0.52 / 0.75` | `0.9812` | `0.8795` | `0.8150` | `-0.1017` | `-0.1662` | PASS |
+| `F04 concentric_shells` | `0.16 / 0.28 / 0.45` | `0.40 / 0.52 / 0.72` | `0.9733` | `0.8837` | `0.7613` | `-0.0896` | `-0.2120` | PASS |
+| `F06 generalized_xor` | `0.18 / 0.32 / 0.52` | `0.50 / 0.62 / 0.88` | `0.9823` | `0.7969` | `0.6377` | `-0.1854` | `-0.3446` | PASS |
+| `F10 low_rank_manifold` | `0.14 / 0.26 / 0.42` | `0.32 / 0.45 / 0.65` | `0.9637` | `0.8531` | `0.8736` | `-0.1106` | `-0.0901` | PASS |
+
 ---
 
 ### 2.2. Benchmark Externo (12 Datasets Tabulares Numéricos: 11 Observacionais + 1 Simulado Externo)

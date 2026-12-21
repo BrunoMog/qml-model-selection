@@ -170,17 +170,11 @@ def extract_meta_features_on_support(
             feats = ext.extract(x_tr_std, y_tr, d_model=d_model, seed=s_seed)
             results[ext.feature_set_name].append({k: coerce_float(v) for k, v in feats.items()})
 
-    averaged: dict[str, dict[str, float]] = {}
+    aggregated: dict[str, dict[str, float]] = {}
     for ext in extractors:
-        rows = results[ext.feature_set_name]
-        keys = sorted(rows[0].keys())
-        mean_dict: dict[str, float] = {}
-        for k in keys:
-            vals = np.array([r[k] for r in rows], dtype=np.float64)
-            finite = vals[np.isfinite(vals)]
-            mean_dict[k] = float(np.mean(finite)) if finite.size > 0 else float("nan")
-        averaged[ext.feature_set_name] = mean_dict
-    return averaged
+        agg_row = _aggregate_feature_rows(results[ext.feature_set_name])
+        aggregated[ext.feature_set_name] = {k: float(v) for k, v in agg_row.items()}
+    return aggregated
 
 
 class MetaFeatureSanitizer:

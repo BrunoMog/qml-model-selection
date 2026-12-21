@@ -7,14 +7,33 @@ from typing import Any
 
 
 def checkpoint_filename(
+    experiment_id: str,
     dataset_id: str,
     subsample_variant_id: str,
     config_id: str,
     fold_id: int,
     init_seed: int,
 ) -> str:
-    """Return canonical atomic checkpoint filename incorporating variant and init_seed."""
-    return f"{dataset_id}__{subsample_variant_id}__{config_id}__f{fold_id}__s{init_seed}.json"
+    """Return canonical atomic checkpoint filename incorporating experiment, variant, and seed."""
+    return (
+        f"{experiment_id}__{dataset_id}__{subsample_variant_id}"
+        f"__{config_id}__f{fold_id}__s{init_seed}.json"
+    )
+
+
+def canonical_job_key(
+    experiment_id: str,
+    dataset_id: str,
+    subsample_variant_id: str,
+    config_id: str,
+    fold_id: int,
+    init_seed: int,
+) -> str:
+    """Return canonical unique job key string for coverage and duplicate validation."""
+    return (
+        f"{experiment_id}|{dataset_id}|{subsample_variant_id}"
+        f"|{config_id}|f{int(fold_id)}|s{int(init_seed)}"
+    )
 
 
 @dataclass(frozen=True)
@@ -76,3 +95,91 @@ class ClassicalJob:
     fold_id: int
     master_seed: int
     config_hash: str
+
+
+def expected_checkpoint_specs(
+    kernel_pair_jobs: list[KernelPairJob] | None = None,
+    vqc_jobs: list[VQCJob] | None = None,
+    classical_jobs: list[ClassicalJob] | None = None,
+) -> list[dict[str, Any]]:
+    """Expand scheduled jobs into unique expected checkpoint specifications."""
+    specs: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+
+    def _add(
+        *,
+        experiment_id: str,
+        dataset_id: str,
+        subsample_variant_id: str,
+        config_id: str,
+        fold_id: int,
+        init_seed: int,
+        config_hash: str,
+    ) -> None:
+        key = canonical_job_key(
+            experiment_id, dataset_id, subsample_variant_id, config_id, fold_id, init_seed
+        )
+        if key in seen_keys:
+            raise ValueError(f"Duplicate scheduled job key detected: '{key}'.")
+        seen_keys.add(key)
+        specs.append(
+            {
+                "experiment_id": experiment_id,
+                "dataset_id": dataset_id,
+                "subsample_variant_id": subsample_variant_id,
+                "config_id": config_id,
+                "fold_id": int(fold_id),
+                "init_seed": int(init_seed),
+                "filename": checkpoint_filename(
+                    experiment_id, dataset_id, subsample_variant_id, config_id, fold_id, init_seed
+                ),
+                "job_key": key,
+                "config_hash": config_hash,
+            }
+        )
+
+    for kj in kernel_pair_jobs or []:
+        if kj.run_fqk:
+            _add(
+                experiment_id=kj.experiment_id,
+                dataset_id=kj.dataset_ref.dataset_id,
+                subsample_variant_id=kj.dataset_ref.subsample_variant_id,
+                config_id=kj.fqk_config_id,
+                fold_id=kj.fold_id,
+                init_seed=0,
+                config_hash=kj.fqk_config_hash,
+            )
+        if kj.run_pqk:
+            _add(
+                experiment_id=kj.experiment_id,
+                dataset_id=kj.dataset_ref.dataset_id,
+                subsample_variant_id=kj.dataset_ref.subsample_variant_id,
+                config_id=kj.pqk_config_id,
+                fold_id=kj.fold_id,
+                init_seed=0,
+                config_hash=kj.pqk_config_hash,
+            )
+
+    for vj in vqc_jobs or []:
+        _add(
+            experiment_id=vj.experiment_id,
+            dataset_id=vj.dataset_ref.dataset_id,
+            subsample_variant_id=vj.dataset_ref.subsample_variant_id,
+            config_id=str(vj.config_dict["config_id"]),
+            fold_id=vj.fold_id,
+            init_seed=vj.init_seed,
+            config_hash=vj.config_hash,
+        )
+
+    for cj in classical_jobs or []:
+        _add(
+            experiment_id=cj.experiment_id,
+            dataset_id=cj.dataset_ref.dataset_id,
+            subsample_variant_id=cj.dataset_ref.subsample_variant_id,
+            config_id=str(cj.config_dict["config_id"]),
+            fold_id=cj.fold_id,
+            init_seed=0,
+            config_hash=cj.config_hash,
+        )
+
+    return specs

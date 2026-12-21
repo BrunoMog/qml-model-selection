@@ -7,14 +7,17 @@ from pathlib import Path
 import numpy as np
 from sklearn.metrics import roc_auc_score
 
+from qml_model_selection.benchmark.splits import build_nested_splits
 from qml_model_selection.benchmark.synthetic import generate_synthetic_dataset
 from qml_model_selection.config import load_synthetic_config
 from qml_model_selection.features import (
     StatsInfoExtractor,
     build_extractors,
     compute_stats_info_descriptors,
+    extract_meta_features_on_folds,
     extract_meta_features_on_support,
 )
+from qml_model_selection.features.base import ID_COLUMNS
 from qml_model_selection.preprocessing import (
     MetaFeatureTransformPipeline,
     ModelTransformPipeline,
@@ -126,14 +129,31 @@ def test_inference_support_extraction_matches_schema_and_determinism() -> None:
         seed_root=cfg.master_seed,
     )
     ext = [StatsInfoExtractor()]
+    splits = build_nested_splits(
+        ds.y,
+        dataset_id=ds.dataset_id,
+        subsample_variant_id="full",
+        dataset_sha256=ds.metadata["dataset_sha256"],
+        master_seed=cfg.master_seed,
+        n_outer_folds=cfg.n_outer_folds,
+        n_inner_folds=cfg.n_inner_folds,
+    )
+    _, train_agg_df = extract_meta_features_on_folds(
+        ds.X, ds.y, splits, ext, d_model=4, master_seed=cfg.master_seed
+    )
+    train_feat_cols = sorted(c for c in train_agg_df.columns if c not in ID_COLUMNS)
+
     res1 = extract_meta_features_on_support(
         ds.X, ds.y, ext, d_model=4, master_seed=cfg.master_seed, n_splits=5, dataset_key="k1"
     )
     res2 = extract_meta_features_on_support(
         ds.X, ds.y, ext, d_model=4, master_seed=cfg.master_seed, n_splits=5, dataset_key="k1"
     )
+    # Exact schema parity between training aggregation and inference support (mean + __fold_std).
+    assert sorted(res1["set_b"].keys()) == train_feat_cols
     assert list(res1["set_b"].keys()) == list(res2["set_b"].keys())
-    assert len(res1["set_b"]) == 32
+    assert len(res1["set_b"]) == 64
+    assert sum(1 for k in res1["set_b"] if k.endswith("__fold_std")) == 32
     for k in res1["set_b"]:
         assert np.isfinite(res1["set_b"][k])
         assert res1["set_b"][k] == res2["set_b"][k]

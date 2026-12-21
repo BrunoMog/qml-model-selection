@@ -15,6 +15,7 @@ import pandas as pd
 import psutil
 
 from qml_model_selection.benchmark.splits import load_splits_manifest
+from qml_model_selection.benchmark.synthetic.base import compute_dataset_sha256
 from qml_model_selection.config import ClassicalModelConfig, QuantumModelConfig
 from qml_model_selection.features.circuit_descriptors import extract_circuit_descriptors
 from qml_model_selection.models.base import FoldEvaluationOutput
@@ -26,14 +27,19 @@ from qml_model_selection.runner.jobs import (
     DatasetBundleRef,
     KernelPairJob,
     VQCJob,
+    canonical_job_key,
     checkpoint_filename,
+    expected_checkpoint_specs,
 )
 from qml_model_selection.storage.io import atomic_write_json, atomic_write_parquet, read_json
 from qml_model_selection.version import PIPELINE_VERSION
 
+_VERIFIED_DATASET_CACHE: dict[tuple[str, str, str, str], tuple[np.ndarray, np.ndarray, Any]] = {}
+
 
 def _worker_init() -> None:
-    """Prevent thread oversubscription inside worker processes."""
+    """Prevent thread oversubscription and reset per-worker dataset cache."""
+    _VERIFIED_DATASET_CACHE.clear()
     for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "TORCH_NUM_THREADS"):
         os.environ[var] = "1"
     os.environ.setdefault("MPLCONFIGDIR", "/tmp/qml_msl_mpl")
@@ -52,11 +58,32 @@ def _load_dataset_and_fold(
     ref: DatasetBundleRef,
     fold_id: int,
 ) -> tuple[np.ndarray, np.ndarray, Any]:
+    cache_key = (ref.npz_path, ref.splits_path, ref.splits_key, ref.dataset_sha256)
+    cached = _VERIFIED_DATASET_CACHE.get(cache_key)
+    if cached is not None:
+        X, y, ds_splits = cached
+        return X, y, ds_splits.outer_folds[fold_id]
+
     with np.load(ref.npz_path) as data:
         X = np.asarray(data["X"], dtype=np.float64)
         y = np.asarray(data["y"], dtype=np.int64)
+
+    actual_sha = compute_dataset_sha256(X, y)
+    if actual_sha != ref.dataset_sha256:
+        raise ValueError(
+            f"Dataset SHA-256 mismatch for '{ref.dataset_id}': "
+            f"expected {ref.dataset_sha256}, got {actual_sha}."
+        )
+
     splits_map = load_splits_manifest(ref.splits_path)
     ds_splits = splits_map[ref.splits_key]
+    if ds_splits.dataset_sha256 != ref.dataset_sha256:
+        raise ValueError(
+            f"Splits manifest SHA-256 mismatch for '{ref.dataset_id}': "
+            f"expected {ref.dataset_sha256}, got {ds_splits.dataset_sha256}."
+        )
+
+    _VERIFIED_DATASET_CACHE[cache_key] = (X, y, ds_splits)
     return X, y, ds_splits.outer_folds[fold_id]
 
 
@@ -172,6 +199,7 @@ def _execute_kernel_pair_job(args: tuple[KernelPairJob, str]) -> list[str]:
                 out=outputs[job.fqk_config_id],
             )
             fname = checkpoint_filename(
+                job.experiment_id,
                 job.dataset_ref.dataset_id,
                 job.dataset_ref.subsample_variant_id,
                 job.fqk_config_id,
@@ -190,6 +218,7 @@ def _execute_kernel_pair_job(args: tuple[KernelPairJob, str]) -> list[str]:
                 out=outputs[job.pqk_config_id],
             )
             fname = checkpoint_filename(
+                job.experiment_id,
                 job.dataset_ref.dataset_id,
                 job.dataset_ref.subsample_variant_id,
                 job.pqk_config_id,
@@ -210,6 +239,7 @@ def _execute_kernel_pair_job(args: tuple[KernelPairJob, str]) -> list[str]:
                 exc=exc,
             )
             fname = checkpoint_filename(
+                job.experiment_id,
                 job.dataset_ref.dataset_id,
                 job.dataset_ref.subsample_variant_id,
                 job.fqk_config_id,
@@ -229,6 +259,7 @@ def _execute_kernel_pair_job(args: tuple[KernelPairJob, str]) -> list[str]:
                 exc=exc,
             )
             fname = checkpoint_filename(
+                job.experiment_id,
                 job.dataset_ref.dataset_id,
                 job.dataset_ref.subsample_variant_id,
                 job.pqk_config_id,
@@ -245,6 +276,7 @@ def _execute_vqc_job(args: tuple[VQCJob, str]) -> list[str]:
     checkpoints_dir = Path(checkpoints_dir_str)
     cfg = QuantumModelConfig.model_validate(job.config_dict)
     fname = checkpoint_filename(
+        job.experiment_id,
         job.dataset_ref.dataset_id,
         job.dataset_ref.subsample_variant_id,
         cfg.config_id,
@@ -293,6 +325,7 @@ def _execute_classical_job(args: tuple[ClassicalJob, str]) -> list[str]:
     checkpoints_dir = Path(checkpoints_dir_str)
     cfg = ClassicalModelConfig.model_validate(job.config_dict)
     fname = checkpoint_filename(
+        job.experiment_id,
         job.dataset_ref.dataset_id,
         job.dataset_ref.subsample_variant_id,
         cfg.config_id,
@@ -335,14 +368,20 @@ def _execute_classical_job(args: tuple[ClassicalJob, str]) -> list[str]:
         return ["failed"]
 
 
-def _is_checkpoint_complete(path: Path, expected_hash: str) -> bool:
+def _is_checkpoint_complete(
+    path: Path, expected_hash: str, expected_experiment_id: str
+) -> bool:
     if not path.exists():
         return False
     try:
         data = read_json(path)
     except Exception:
         return False
-    return data.get("status") == "ok" and data.get("config_hash") == expected_hash
+    return (
+        data.get("status") == "ok"
+        and data.get("config_hash") == expected_hash
+        and data.get("experiment_id") == expected_experiment_id
+    )
 
 
 def _run_job_pool(fn: Any, payloads: list[Any], workers: int) -> list[str]:
@@ -376,6 +415,7 @@ class BenchmarkOrchestrator:
         self.kernel_workers = int(kernel_workers)
         self.vqc_workers = int(vqc_workers)
         self.classical_workers = int(classical_workers)
+        self._last_expected_specs: list[dict[str, Any]] | None = None
 
     def run_jobs(
         self,
@@ -386,6 +426,9 @@ class BenchmarkOrchestrator:
     ) -> dict[str, int]:
         """Run pending jobs (skipping valid completed checkpoints) and return counts."""
         ckpt_dir_str = str(self.checkpoints_dir)
+        self._last_expected_specs = expected_checkpoint_specs(
+            kernel_pair_jobs or [], vqc_jobs or [], classical_jobs or []
+        )
         skipped = 0
         ok_count = 0
         failed_count = 0
@@ -393,6 +436,7 @@ class BenchmarkOrchestrator:
         pending_kernels: list[tuple[KernelPairJob, str]] = []
         for kj in kernel_pair_jobs or []:
             fqk_path = self.checkpoints_dir / checkpoint_filename(
+                kj.experiment_id,
                 kj.dataset_ref.dataset_id,
                 kj.dataset_ref.subsample_variant_id,
                 kj.fqk_config_id,
@@ -400,14 +444,19 @@ class BenchmarkOrchestrator:
                 0,
             )
             pqk_path = self.checkpoints_dir / checkpoint_filename(
+                kj.experiment_id,
                 kj.dataset_ref.dataset_id,
                 kj.dataset_ref.subsample_variant_id,
                 kj.pqk_config_id,
                 kj.fold_id,
                 0,
             )
-            need_fqk = kj.run_fqk and not _is_checkpoint_complete(fqk_path, kj.fqk_config_hash)
-            need_pqk = kj.run_pqk and not _is_checkpoint_complete(pqk_path, kj.pqk_config_hash)
+            need_fqk = kj.run_fqk and not _is_checkpoint_complete(
+                fqk_path, kj.fqk_config_hash, kj.experiment_id
+            )
+            need_pqk = kj.run_pqk and not _is_checkpoint_complete(
+                pqk_path, kj.pqk_config_hash, kj.experiment_id
+            )
             if kj.run_fqk and not need_fqk:
                 skipped += 1
             if kj.run_pqk and not need_pqk:
@@ -433,13 +482,14 @@ class BenchmarkOrchestrator:
         for vj in vqc_jobs or []:
             cfg_id = str(vj.config_dict["config_id"])
             path = self.checkpoints_dir / checkpoint_filename(
+                vj.experiment_id,
                 vj.dataset_ref.dataset_id,
                 vj.dataset_ref.subsample_variant_id,
                 cfg_id,
                 vj.fold_id,
                 vj.init_seed,
             )
-            if _is_checkpoint_complete(path, vj.config_hash):
+            if _is_checkpoint_complete(path, vj.config_hash, vj.experiment_id):
                 skipped += 1
             else:
                 pending_vqcs.append((vj, ckpt_dir_str))
@@ -448,13 +498,14 @@ class BenchmarkOrchestrator:
         for cj in classical_jobs or []:
             cfg_id = str(cj.config_dict["config_id"])
             path = self.checkpoints_dir / checkpoint_filename(
+                cj.experiment_id,
                 cj.dataset_ref.dataset_id,
                 cj.dataset_ref.subsample_variant_id,
                 cfg_id,
                 cj.fold_id,
                 0,
             )
-            if _is_checkpoint_complete(path, cj.config_hash):
+            if _is_checkpoint_complete(path, cj.config_hash, cj.experiment_id):
                 skipped += 1
             else:
                 pending_classical.append((cj, ckpt_dir_str))
@@ -478,13 +529,44 @@ class BenchmarkOrchestrator:
         self,
         *,
         quantum_configs: dict[str, QuantumModelConfig] | None = None,
+        expected_specs: list[dict[str, Any]] | None = None,
     ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-        """Consolidate atomic checkpoints into fold_results, predictions, and summary Parquets."""
+        """Consolidate scheduled checkpoints into fold_results, predictions, and summary."""
         fold_rows: list[dict[str, Any]] = []
         pred_rows: list[dict[str, Any]] = []
+        specs = expected_specs if expected_specs is not None else self._last_expected_specs
+        expected_counts: dict[tuple[str, str, str, str], int] | None = None
 
-        for path in sorted(self.checkpoints_dir.glob("*.json")):
+        if specs is not None:
+            expected_counts = {}
+            ckpt_paths: list[tuple[Path, dict[str, Any] | None]] = []
+            for spec in specs:
+                grp_key = (
+                    str(spec["experiment_id"]),
+                    str(spec["dataset_id"]),
+                    str(spec["subsample_variant_id"]),
+                    str(spec["config_id"]),
+                )
+                expected_counts[grp_key] = expected_counts.get(grp_key, 0) + 1
+                path = self.checkpoints_dir / str(spec["filename"])
+                if path.exists():
+                    ckpt_paths.append((path, spec))
+        else:
+            ckpt_paths = [(p, None) for p in sorted(self.checkpoints_dir.glob("*.json"))]
+
+        for path, spec in ckpt_paths:
             ckpt = read_json(path)
+            if spec is not None:
+                ckpt_key = canonical_job_key(
+                    str(ckpt.get("experiment_id", "")),
+                    str(ckpt.get("dataset_id", "")),
+                    str(ckpt.get("subsample_variant_id", "")),
+                    str(ckpt.get("config_id", "")),
+                    int(ckpt.get("fold_id", -1)),
+                    int(ckpt.get("init_seed", -1)),
+                )
+                if ckpt_key != str(spec["job_key"]):
+                    continue
             preds = ckpt.pop("predictions", None)
             fold_rows.append(ckpt)
             if preds is not None and ckpt.get("status") == "ok":
@@ -512,7 +594,11 @@ class BenchmarkOrchestrator:
 
         fold_df = pd.DataFrame(fold_rows)
         pred_df = pd.DataFrame(pred_rows)
-        summary_df = _build_summary_df(fold_df, quantum_configs=quantum_configs or {})
+        summary_df = _build_summary_df(
+            fold_df,
+            quantum_configs=quantum_configs or {},
+            expected_counts=expected_counts,
+        )
 
         atomic_write_parquet(fold_df, self.run_dir / "fold_results.parquet")
         atomic_write_parquet(pred_df, self.run_dir / "predictions.parquet")
@@ -524,25 +610,38 @@ def _build_summary_df(
     fold_df: pd.DataFrame,
     *,
     quantum_configs: dict[str, QuantumModelConfig],
+    expected_counts: dict[tuple[str, str, str, str], int] | None = None,
 ) -> pd.DataFrame:
-    """Aggregate (dataset_id, subsample_variant_id, config_id) with exact variance decomposition."""
+    """Aggregate (experiment, dataset, variant, config) requiring 100% ok runs for targets."""
     if fold_df.empty:
         return pd.DataFrame()
 
     desc_cache: dict[tuple[str, int], dict[str, Any]] = {}
     summary_rows: list[dict[str, Any]] = []
 
-    group_cols = ["dataset_id", "subsample_variant_id", "config_id"]
-    for (ds_id, variant_id, config_id), grp in fold_df.groupby(group_cols, sort=True):
+    group_cols = ["experiment_id", "dataset_id", "subsample_variant_id", "config_id"]
+    for (exp_id, ds_id, variant_id, config_id), grp in fold_df.groupby(group_cols, sort=True):
         ok_grp = grp[grp["status"] == "ok"]
         n_total_runs = int(len(grp))
         n_ok_runs = int(len(ok_grp))
         n_failed_runs = n_total_runs - n_ok_runs
+        grp_key = (str(exp_id), str(ds_id), str(variant_id), str(config_id))
+        n_expected_runs = (
+            int(expected_counts[grp_key])
+            if expected_counts is not None and grp_key in expected_counts
+            else n_total_runs
+        )
+        is_complete = bool(
+            n_expected_runs > 0
+            and n_failed_runs == 0
+            and n_ok_runs == n_expected_runs
+            and n_total_runs == n_expected_runs
+        )
         first = grp.iloc[0]
 
         d_target = int(first["n_features_target"])
         row: dict[str, Any] = {
-            "experiment_id": first["experiment_id"],
+            "experiment_id": str(exp_id),
             "dataset_id": str(ds_id),
             "subsample_variant_id": str(variant_id),
             "dataset_source": first["dataset_source"],
@@ -552,13 +651,15 @@ def _build_summary_df(
             "n_features_raw": int(first["n_features_raw"]),
             "external_origin_type": first["external_origin_type"],
             "config_id": str(config_id),
+            "n_runs_expected": n_expected_runs,
             "n_runs_total": n_total_runs,
             "n_runs_ok": n_ok_runs,
             "n_runs_failed": n_failed_runs,
+            "is_complete": is_complete,
         }
 
-        if n_ok_runs > 0:
-            # Exact v1.0.0 decomposition (ddof=1).
+        if is_complete:
+            # Exact v1.0.0 decomposition (ddof=1), gated on 100% ok runs.
             per_fold_means = ok_grp.groupby("fold_id")["roc_auc_test"].mean()
             mu = float(per_fold_means.mean())
             n_folds = int(per_fold_means.shape[0])
@@ -625,6 +726,8 @@ def _build_summary_df(
                     "roc_auc_std_seeds": float("nan"),
                     "roc_auc_std_total": float("nan"),
                     "seed_variance_share": float("nan"),
+                    "balanced_acc_mean": float("nan"),
+                    "f1_macro_mean": float("nan"),
                 }
             )
 

@@ -129,8 +129,9 @@ qml-model-selection/
   ```
   - `subsample_variant_id`: `"full"` (sintéticos e reais com $N \le 300$), `"primary"` (reais com $N > 300$), ou `"sens_1"` / `"sens_2"` (diagnóstico de sensibilidade).
   - `init_seed`: `0` (QKernels e Clássicos) ou `0..2` (VQCs).
-  - **`config_hash`:** SHA-256 canônico de `(PIPELINE_VERSION, git_commit_sha, git_is_dirty, uv_lock_sha256, dataset_sha256, subsample_variant_id, split_id, config_spec_json, init_seed)`.
-  - Nome do arquivo atômico: `<dataset_id>__<subsample_variant_id>__<config_id>__f<fold_id>__s<init_seed>.json`, gravado via `.tmp` + `os.replace()`.
+  - **`config_hash`:** SHA-256 canônico de `(PIPELINE_VERSION, git_commit_sha, git_is_dirty, git_worktree_sha256, uv_lock_sha256, dataset_sha256, subsample_variant_id, split_id, config_spec_json, master_seed, init_seed)`.
+  - Nome do arquivo atômico: `<experiment_id>__<dataset_id>__<subsample_variant_id>__<config_id>__f<fold_id>__s<init_seed>.json`, gravado via `.tmp` + `os.replace()`.
+  - **Invariantes de integridade (adendo `v1.0.1`):** (a) `run-benchmark` recusa árvore Git suja por padrão (exige `--allow-dirty` para desenvolvimento, sempre com `git_worktree_sha256` incluído no hash); (b) `_load_dataset_and_fold()` verifica `compute_dataset_sha256(X, y) == ref.dataset_sha256 == ds_splits.dataset_sha256` com cache por worker; (c) `consolidate()` restringe a leitura estritamente aos jobs agendados da execução corrente; e (d) `audit-run` exige execução não vazia, cobertura exata de `expected_job_keys`, zero duplicatas e `is_complete == True` em todas as linhas de `summary_results.parquet`.
 - **Unidade de despacho no worker (paralelismo):**
   - **`KernelPairJob(dataset_id, subsample_variant_id, feature_map, fold_id)`:** calcula os statevectors (nos 3 folds internos com pré-processamento aninhado e no fold externo) uma única vez em memória para derivar **FQK** e **PQK** e grava dois checkpoints independentes (`fqk_<fm>` e `pqk_<fm>`) mais suas linhas de predição.
   - **`VQCJob(dataset_id, subsample_variant_id, config_id, fold_id, init_seed)`:** executa o protocolo simétrico de 2 passos (85/15 $\to$ $T^*$ $\to$ refit em 100%).
@@ -171,7 +172,7 @@ Uma linha por amostra do fold de teste externo:
 
 ### 3.4. Tabela Agregada para Meta-Learning (`summary_results.parquet`)
 
-Agregação por `(dataset_id, subsample_variant_id, config_id)` (exigindo 100% de `status == "ok"`):
+Agregação por `(experiment_id, dataset_id, subsample_variant_id, config_id)` com colunas explícitas `n_runs_expected` e `is_complete` (verdadeiro apenas quando `n_runs_failed == 0` e `n_runs_ok == n_runs_expected`; quando `is_complete == False`, `roc_auc_mean`, `balanced_acc_mean`, `f1_macro_mean` e variâncias ficam obrigatoriamente `NaN`):
 - **Alvo principal v1 (Opção B):** `roc_auc_mean` ($\mu_{D,i}$).
 - **Diagnósticos de estabilidade decompostos:** `roc_auc_std_folds` ($\sigma_{\text{fold}}$), `roc_auc_std_seeds` ($\sigma_{\text{seed}}$ para VQCs; `NaN` para QKernels/Clássicos), `roc_auc_std_total` ($\sigma_{\text{total}}$) e `seed_variance_share` (VQCs; `NaN` para determinísticos).
 - Metadados externos de redução dimensional (`n_features_raw`, `pca_var_explained`, `external_origin_type`), médias de `balanced_acc_test`, `f1_macro_test`, `fit_time_sec` e diagnósticos quânticos;
@@ -183,7 +184,7 @@ Agregação por `(dataset_id, subsample_variant_id, config_id)` (exigindo 100% d
 
 - **Isolamento de threads por processo:** `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, `TORCH_NUM_THREADS=1`.
 - **Concorrência separada e calibrada empiricamente:** `--kernel-workers` e `--vqc-workers` (padrão conservador inicial na Fase 0A: `8` e `4`, ajustados após medição de `peak_rss_mb` em $d=4$ e $d=8$ nos 24 núcleos / 15 GiB RAM).
-- **Backend PennyLane:** `lightning.qubit` com diferenciação *adjoint* via `torch` (CPU) para VQCs; teste dedicado em `tests/test_quantum_circuits.py` valida explicitamente gradientes do ansatz em `vqc_std_amp_he` com `MottonenStatePreparation` contra diferenças finitas, com *fallback* validado em `default.qubit` caso necessário.
+- **Backend PennyLane (adendo `v1.0.1`):** o *fallback* validado **`default.qubit` + `torch` (`float64`) com `diff_method="backprop"`** foi ativado para treinamento e avaliação dos VQCs após verificação empírica contra diferenças finitas centrais em `vqc_std_amp_he`: `lightning.qubit` + `adjoint` apresentou erro máximo de gradiente `2.442e-03`, enquanto `default.qubit` + `backprop` atingiu **`1.34e-10` / `1.48e-10`** com suporte a batching completo em PyTorch e ganho de **8,6×** em 8 qubits (`432 ms` vs. `3714 ms` em 5 passos × 32 amostras). A decomposição de `qml.MottonenStatePreparation` em `{RX, RY, RZ, H, CNOT}` permanece inalterada em `circuit_descriptors.py`.
 
 ---
 

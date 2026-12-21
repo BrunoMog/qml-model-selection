@@ -36,6 +36,7 @@ from qml_model_selection.runner.jobs import (
     DatasetBundleRef,
     KernelPairJob,
     VQCJob,
+    expected_checkpoint_specs,
 )
 from qml_model_selection.runner.manifest import (
     collect_environment_manifest,
@@ -297,9 +298,22 @@ def run_benchmark(
         int,
         typer.Option("--classical-workers", help="Parallel worker processes for ClassicalJobs."),
     ] = 4,
+    allow_dirty: Annotated[
+        bool,
+        typer.Option(
+            "--allow-dirty",
+            help="Allow running with uncommitted Git changes (fingerprinted via SHA-256).",
+        ),
+    ] = False,
 ) -> None:
     """Execute a benchmark experiment with atomic checkpoints and consolidation."""
     exp_cfg = load_experiment_config(config)
+    if exp_cfg.dataset_source != "synthetic":
+        raise typer.BadParameter(
+            f"dataset_source='{exp_cfg.dataset_source}' is not yet supported by run-benchmark "
+            "(external real dataset runner is scheduled for Stage 5)."
+        )
+
     datasets_dir = Path(exp_cfg.datasets_dir)
     manifest_file = datasets_dir / "synthetic_manifest.json"
     splits_file = datasets_dir / "splits_manifest.json"
@@ -309,23 +323,43 @@ def run_benchmark(
             f"Run 'qml-msl prepare-synthetic' first."
         )
 
+    env_manifest = collect_environment_manifest(Path.cwd())
+    if env_manifest["git_is_dirty"] and not allow_dirty:
+        raise typer.BadParameter(
+            "Git working tree is dirty. Commit changes for scientific runs or pass --allow-dirty."
+        )
+
     ds_manifest = read_json(manifest_file)
     splits_map = load_splits_manifest(splits_file)
     q_cat = load_quantum_catalog(exp_cfg.quantum_catalog_path)
     c_cat = load_classical_catalog(exp_cfg.classical_catalog_path)
     master_seed = int(ds_manifest["master_seed"])
 
+    known_q_ids = {m.config_id for m in q_cat.models}
     q_models = q_cat.models
     if exp_cfg.quantum_config_ids is not None:
+        unknown_q = sorted(set(exp_cfg.quantum_config_ids) - known_q_ids)
+        if unknown_q:
+            raise typer.BadParameter(f"Unknown quantum_config_ids: {unknown_q}.")
         wanted_q = set(exp_cfg.quantum_config_ids)
         q_models = [m for m in q_models if m.config_id in wanted_q]
+
+    known_c_ids = {m.config_id for m in c_cat.models}
     c_models = c_cat.models
     if exp_cfg.classical_config_ids is not None:
+        unknown_c = sorted(set(exp_cfg.classical_config_ids) - known_c_ids)
+        if unknown_c:
+            raise typer.BadParameter(f"Unknown classical_config_ids: {unknown_c}.")
         wanted_c = set(exp_cfg.classical_config_ids)
         c_models = [m for m in c_models if m.config_id in wanted_c]
 
+    if not q_models and not c_models:
+        raise typer.BadParameter("Experiment selects zero quantum and zero classical models.")
+
     q_map = {m.config_id: m for m in q_models}
     vqc_models = [m for m in q_models if m.paradigm in {"vqc_std", "vqc_reup"}]
+    if vqc_models and not exp_cfg.vqc_init_seeds:
+        raise typer.BadParameter("vqc_init_seeds must be non-empty when VQC models are selected.")
 
     # Pair FQK & PQK models by encoding_family for shared statevector execution.
     kernel_pairs_by_enc: dict[str, dict[str, Any]] = {}
@@ -333,6 +367,17 @@ def run_benchmark(
         if m.paradigm in {"fqk", "pqk"}:
             bucket = kernel_pairs_by_enc.setdefault(m.encoding_family, {})
             bucket[m.paradigm] = m
+
+    known_family_ids = {str(e["family_id"]) for e in ds_manifest["datasets"].values()}
+    known_profile_ids = {str(e["profile_id"]) for e in ds_manifest["datasets"].values()}
+    if exp_cfg.family_ids is not None:
+        unknown_f = sorted(set(exp_cfg.family_ids) - known_family_ids)
+        if unknown_f:
+            raise typer.BadParameter(f"Unknown family_ids: {unknown_f}.")
+    if exp_cfg.profile_ids is not None:
+        unknown_p = sorted(set(exp_cfg.profile_ids) - known_profile_ids)
+        if unknown_p:
+            raise typer.BadParameter(f"Unknown profile_ids: {unknown_p}.")
 
     selected_entries = []
     for ds_id, entry in sorted(ds_manifest["datasets"].items()):
@@ -342,19 +387,11 @@ def run_benchmark(
             continue
         selected_entries.append((ds_id, entry))
 
+    if not selected_entries:
+        raise typer.BadParameter("Experiment selects zero datasets.")
+
     run_dir = Path(exp_cfg.output_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
-    env_manifest = collect_environment_manifest(Path.cwd())
-    run_manifest = {
-        "experiment_id": exp_cfg.experiment_id,
-        "experiment_config": exp_cfg.model_dump(),
-        "environment": env_manifest,
-        "n_datasets": len(selected_entries),
-        "n_quantum_models": len(q_models),
-        "n_classical_models": len(c_models),
-        "vqc_init_seeds": exp_cfg.vqc_init_seeds,
-    }
-    atomic_write_json(run_manifest, run_dir / "manifest.json")
 
     kernel_jobs: list[KernelPairJob] = []
     vqc_jobs: list[VQCJob] = []
@@ -394,6 +431,7 @@ def run_benchmark(
                         subsample_variant_id=variant_id,
                         split_id=sid,
                         config_spec=fqk_spec,
+                        master_seed=master_seed,
                         init_seed=0,
                     )
                     if fqk_m is not None
@@ -406,6 +444,7 @@ def run_benchmark(
                         subsample_variant_id=variant_id,
                         split_id=sid,
                         config_spec=pqk_spec,
+                        master_seed=master_seed,
                         init_seed=0,
                     )
                     if pqk_m is not None
@@ -445,6 +484,7 @@ def run_benchmark(
                                 subsample_variant_id=variant_id,
                                 split_id=sid,
                                 config_spec=v_dict,
+                                master_seed=master_seed,
                                 init_seed=int(init_seed),
                             ),
                         )
@@ -465,10 +505,25 @@ def run_benchmark(
                             subsample_variant_id=variant_id,
                             split_id=sid,
                             config_spec=c_dict,
+                            master_seed=master_seed,
                             init_seed=0,
                         ),
                     )
                 )
+
+    expected_specs = expected_checkpoint_specs(kernel_jobs, vqc_jobs, classical_jobs)
+    run_manifest = {
+        "experiment_id": exp_cfg.experiment_id,
+        "experiment_config": exp_cfg.model_dump(),
+        "environment": env_manifest,
+        "n_datasets": len(selected_entries),
+        "n_quantum_models": len(q_models),
+        "n_classical_models": len(c_models),
+        "vqc_init_seeds": exp_cfg.vqc_init_seeds,
+        "expected_runs": len(expected_specs),
+        "expected_job_keys": [str(s["job_key"]) for s in expected_specs],
+    }
+    atomic_write_json(run_manifest, run_dir / "manifest.json")
 
     orch = BenchmarkOrchestrator(
         run_dir,
@@ -481,7 +536,9 @@ def run_benchmark(
         vqc_jobs=vqc_jobs,
         classical_jobs=classical_jobs,
     )
-    fold_df, pred_df, summary_df = orch.consolidate(quantum_configs=q_map)
+    fold_df, pred_df, summary_df = orch.consolidate(
+        quantum_configs=q_map, expected_specs=expected_specs
+    )
 
     console.print(
         f"[green]Benchmark '{exp_cfg.experiment_id}' completed[/green] "
@@ -545,12 +602,17 @@ def audit_run(
     st = "[green]PASS[/green]" if integ["all_checks_pass"] else "[red]FAIL[/red]"
     console.print(
         f"Integrity: {st} | ok={integ['n_ok']}/{integ['n_total_runs']} | "
-        f"failed={integ['n_failed']} | max_auc_err={integ['max_roc_auc_recompute_err']}\n"
-        f"Phase 1 Projection: peak_rss={proj['peak_rss_max_mb']:.1f} MB | "
+        f"failed={integ['n_failed']} | missing={integ['n_missing_keys']} | "
+        f"unexpected={integ['n_unexpected_keys']} | dup={integ['n_duplicate_keys']} | "
+        f"max_auc_err={integ['max_roc_auc_recompute_err']}\n"
+        f"Phase 1 Projection (mean): peak_rss={proj['peak_rss_max_mb']:.1f} MB | "
         f"safe_workers(75% RAM)={proj['safe_max_workers_75pct_ram']} | "
         f"CPU={proj['total_cpu_hours']:.2f} h | "
         f"8w={proj['est_wall_hours_8_workers']:.2f} h | "
         f"16w={proj['est_wall_hours_16_workers']:.2f} h\n"
+        f"Phase 1 Projection (conservative max): CPU={proj['conservative_max_cpu_hours']:.2f} h | "
+        f"8w={proj['conservative_est_wall_hours_8_workers']:.2f} h | "
+        f"16w={proj['conservative_est_wall_hours_16_workers']:.2f} h\n"
         f"Saved: {out_path}"
     )
 
