@@ -1,0 +1,102 @@
+spec_version: "v1.0.0"
+master_seed: 20261220
+calibration_seed: 20260101
+n_samples: 240
+n_outer_folds: 5
+n_inner_folds: 3
+
+families:
+  - family_id: "F01"
+    name: "linear_gaussian"
+    noise_levels: { low: 0.80, med: 1.05, high: 1.50 }
+  - family_id: "F02"
+    name: "multimodal_blobs"
+    noise_levels: { low: 0.65, med: 0.95, high: 1.35 }
+  - family_id: "F03"
+    name: "moons_embedded"
+    noise_levels: { low: 0.15, med: 0.28, high: 0.45 }
+  - family_id: "F04"
+    name: "concentric_shells"
+    noise_levels: { low: 0.16, med: 0.28, high: 0.45 }
+  - family_id: "F05"
+    name: "intertwined_spirals"
+    noise_levels: { low: 0.12, med: 0.22, high: 0.36 }
+  - family_id: "F06"
+    name: "generalized_xor"
+    noise_levels: { low: 0.18, med: 0.32, high: 0.52 }
+  - family_id: "F07"
+    name: "checkerboard_periodic"
+    noise_levels: { low: 0.10, med: 0.20, high: 0.34 }
+  - family_id: "F08"
+    name: "multiplicative_parity"
+    noise_levels: { low: 0.12, med: 0.24, high: 0.42 }
+  - family_id: "F09"
+    name: "sinusoidal_boundary"
+    noise_levels: { low: 0.14, med: 0.26, high: 0.44 }
+  - family_id: "F10"
+    name: "low_rank_manifold"
+    noise_levels: { low: 0.14, med: 0.26, high: 0.42 }
+  - family_id: "F11"
+    name: "anisotropic_gaussians"
+    noise_levels: { low: 0.15, med: 0.30, high: 0.50 }
+  - family_id: "F12"
+    name: "sparse_corners"
+    noise_levels: { low: 0.15, med: 0.28, high: 0.46 }
+
+profiles:
+  - profile_id: "P1_base_d4"
+    n_features: 4
+    feature_noise_level: "low"
+    label_noise: 0.0
+    clean_minority_ratio: 0.50
+    d_irrel: 0
+    d_red: 0
+    separability: "medium"
+  - profile_id: "P2_base_d8"
+    n_features: 8
+    feature_noise_level: "low"
+    label_noise: 0.0
+    clean_minority_ratio: 0.50
+    d_irrel: 0
+    d_red: 0
+    separability: "medium"
+  - profile_id: "P3_feat_noise_d4"
+    n_features: 4
+    feature_noise_level: "high"
+    label_noise: 0.0
+    clean_minority_ratio: 0.50
+    d_irrel: 0
+    d_red: 0
+    separability: "medium"
+  - profile_id: "P4_label_noise_d4"
+    n_features: 4
+    feature_noise_level: "low"
+    label_noise: 0.10
+    clean_minority_ratio: 0.50
+    d_irrel: 0
+    d_red: 0
+    separability: "medium"
+  - profile_id: "P5_imbalanced_d4"
+    n_features: 4
+    feature_noise_level: "low"
+    label_noise: 0.0
+    clean_minority_ratio: 0.20
+    d_irrel: 0
+    d_red: 0
+    separability: "medium"
+  - profile_id: "P6_irrelevant_d8"
+    n_features: 8
+    feature_noise_level: "low"
+    label_noise: 0.0
+    clean_minority_ratio: 0.50
+    d_irrel: 4
+    d_red: 0
+    separability: "medium"
+  - profile_id: "P7_hard_d8"
+    n_features: 8
+    feature_noise_level: "med"
+    label_noise: 0.05
+    clean_minority_ratio: 0.25
+    d_irrel: 2
+    d_red: 2
+    separability: "low"
