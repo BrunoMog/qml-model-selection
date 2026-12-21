@@ -1,0 +1,16 @@
+experiment_id: "full_synthetic_v1"
+spec_version: "v1.0.0"
+dataset_source: "synthetic"
+datasets_dir: "artifacts/datasets_cache/synthetic_v1"
+synthetic_config_path: "configs/datasets/synthetic_v1.yaml"
+quantum_catalog_path: "configs/models/quantum_catalog_v1.yaml"
+classical_catalog_path: "configs/models/classical_v1.yaml"
+family_ids: null
+profile_ids: null
+quantum_config_ids: null
+classical_config_ids: null
+vqc_init_seeds:
+  - 0
+  - 1
+  - 2
+output_dir: "artifacts/runs/full_synthetic_v1"
