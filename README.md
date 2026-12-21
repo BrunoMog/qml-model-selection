@@ -2,7 +2,7 @@
 
 **Meta-Learning para Seleção e Ranqueamento de Modelos de Aprendizado de Máquina Quântico em Problemas de Classificação Binária**
 
-> **Status atual:** Especificação científica e técnica em **`v1.0-rc2`** *(após duas rodadas de auditoria; pronta para validação final e congelamento como `v1.0.0` antes do início da implementação).*
+> **Status atual:** Especificação científica e técnica congelada na versão **`v1.0.0`** após três rodadas de auditoria metodológica; pronta para início da implementação incremental.
 
 ---
 
@@ -13,8 +13,8 @@ O **QML Model Selection Lab** (`qml_model_selection`) investiga em quais condiç
 O projeto integra no mesmo protocolo controlado:
 - **4 paradigmas QML (catálogo estruturado de 12 configurações selecionadas):** Fidelity Quantum Kernels (FQK), Projected Quantum Kernels (PQK via 1-RDM), VQCs padrão e VQCs com *Data Re-uploading* (incluindo ablações sem emaranhamento);
 - **3 baselines clássicos calibrados** (`LogisticRegression`, `RBF-SVM`, `RandomForest`) como referência experimental forte;
-- **Benchmark controlado + externo:** 84 datasets sintéticos (12 famílias geométricas formalizadas × 7 perfis de perturbação/estresse) e 12 datasets reais puramente numéricos sem estrutura conhecida de série temporal, sujeitos repetidos ou ensembles;
-- **Ablação empírica de meta-features** (`problexity`, 10 descritores estatísticos/informacionais enxutos, `PyMFE` intrínseco e *landmarking* diagnóstico) e **ablação pareada dos descritores estruturais $\mathbf{c}_i$**;
+- **Benchmark controlado + externo:** 84 datasets sintéticos (12 famílias geométricas formalizadas × 7 perfis de perturbação/estresse) e 12 datasets externos puramente numéricos sem estrutura conhecida de série temporal, sujeitos repetidos ou ensembles (11 observacionais + 1 simulado por Monte Carlo);
+- **Ablação empírica de meta-features (extraídas em pipeline pré-PCA dedicado)** (`problexity`, 10 descritores estatísticos/informacionais enxutos, `PyMFE` intrínseco e *landmarking* diagnóstico) e **ablação pareada dos descritores estruturais $\mathbf{c}_i$**;
 - **Validação rigorosa sem vazamento:** pré-processamento aninhado em dois níveis (CV externo e interno), paridade de 100% dos dados de treino entre VQCs, Kernels e Clássicos, validação *Nested Leave-One-Family-Out* (LOFO-CV) e avaliação *zero-shot* exploratória em dados reais.
 
 ---
@@ -31,8 +31,8 @@ O projeto integra no mesmo protocolo controlado:
 ## Roadmap
 
 - [x] Auditoria crítica da investigação anterior e revisão bibliográfica (até dezembro de 2026)
-- [x] Especificação científica e técnica (`v1.0-draft` $\to$ `v1.1-draft` $\to$ `v1.0-rc2` após duas auditorias)
-- [ ] Congelamento final da especificação (`v1.0.0`)
-- [ ] Implementação incremental: benchmark sintético $\to$ extratores de meta-features $\to$ pipeline vertical mínimo
-- [ ] Fase 0A: Calibração isolada + Piloto (16 datasets em `P1/P2/P3/P7` com 3 seeds) e profiling empírico de tempo/memória RSS
-- [ ] Fases 1–3: Benchmark sintético completo (11.340 execuções), benchmark real externo (1.620 + sensibilidade), meta-learning e relatório final
+- [x] Especificação científica e técnica congelada em **`v1.0.0`** após três rodadas de auditoria (`v1.0-draft` $\to$ `v1.1-draft` $\to$ `v1.0-rc2` $\to$ `v1.0.0`)
+- [ ] Etapa 1: Ambiente `uv`, benchmark sintético (`F01..F12`, `P1..P7`) e testes de distribuição/determinismo
+- [ ] Etapa 2: Pipelines separados (modelos vs. meta-features pré-PCA) e extratores Sets A/B/C/D com testes de *no-leakage*
+- [ ] Etapa 3 & Fase 0A: Pipeline vertical mínimo + calibração isolada + piloto (16 datasets em `P1/P2/P3/P7`, 3 seeds) com profiling de tempo/RSS
+- [ ] Fases 1–3: Benchmark sintético completo (11.340 execuções), benchmark externo (1.620 + sensibilidade), meta-learning e relatório final

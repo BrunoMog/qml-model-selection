@@ -1,6 +1,6 @@
 # Protocolo Experimental — QML Model Selection Lab
 
-**Versão:** `v1.0-rc2` *(revisada após 2ª auditoria; pronta para validação final e congelamento como `v1.0.0`)*  
+**Versão:** `v1.0.0` *(congelada após 3 rodadas de auditoria)*  
 **Escopo:** Definição matemática, estatística e operacional completa do benchmark de dados, catálogo de modelos, extração de meta-features e protocolo de avaliação do meta-learner.
 
 ---
@@ -11,7 +11,7 @@ Qualquer execução experimental só é válida se satisfizer integralmente as 7
 
 1. **Matriz de Avaliação Fatorial Completa e Paridade de Amostras (Zero W.O.):** Todas as **12 configurações quânticas** e **3 baselines clássicos** devem ser avaliados sobre **100% dos datasets**, **exatamente sobre os mesmos 5 folds estratificados** e com **ajuste final sobre 100% das amostras do conjunto de treino externo** de cada fold (incluindo os VQCs).
 2. **Isolamento Estrito em Dois Níveis (CV Externo e CV Interno):** Todo pré-processamento (`SimpleImputer`, remoção de colunas constantes, `StandardScaler`, `PCA` condicional nos reais, escalonamento de ângulos/amplitudes, cálculo de pesos de classe e heurística $\gamma_{\text{med}}$ do PQK) é ajustado **exclusivamente no conjunto de treino de cada fold externo E reajustado exclusivamente no treino de cada sub-fold interno** durante a seleção de hiperparâmetros ou número de épocas.
-3. **Regime Operacional com Suporte Rotulado e Alinhamento de Meta-Features:** O recomendador assume disponibilidade de um conjunto de suporte rotulado $D_{\text{support}} = (X_{\text{support}}, y_{\text{support}})$ no tempo de inferência. Nos experimentos, as meta-features $\mathbf{m}_D$ são computadas sobre os **mesmos 5 conjuntos de treino externos** (média $\bar{\mathbf{m}}_D$ e desvio $\mathbf{s}_{\mathbf{m},D}$ entre folds), sem jamais tocar dados de teste.
+3. **Regime Operacional com Suporte Rotulado, Separação de Pipelines e Paridade na Inferência:** O recomendador assume disponibilidade de um conjunto de suporte rotulado $D_{\text{support}} = (X_{\text{support}}, y_{\text{support}})$. Para preservar correlações e posto efetivo originais sem apagamento por PCA, as meta-features $\mathbf{m}_D$ são extraídas por um **pipeline de caracterização dedicado (pré-PCA)** sobre as 5 partições de treino de 80% de $D_{\text{support}}$ (média $\bar{\mathbf{m}}_D$ e desvio $\mathbf{s}_{\mathbf{m},D}$). O **mesmo procedimento de 5 partições estratificadas de 80%** é executado em tempo de inferência sobre qualquer novo $D_{\text{support}}$, garantindo paridade de distribuição entre treino e inferência sem jamais tocar dados de teste.
 4. **Métrica Primária Única Pré-Especificada:** A métrica primária de avaliação dos classificadores é **ROC-AUC** (a partir de scores contínuos). *Balanced Accuracy* e *F1-macro* são registradas como diagnósticos secundários. No meta-learning, o critério único de seleção de hiperparâmetros é **minimizar o *Recommendation Regret* médio**.
 5. **Unidade Experimental Independente no Meta-Learning:** Na validação do meta-learner, todas as linhas `(dataset, config)` pertencentes à mesma **família sintética** (ou ao mesmo **dataset real**) ficam obrigatoriamente juntas no mesmo lado do split. É proibido embaralhar linhas `(dataset, config)`.
 6. **Determinismo Completo e Isolamento da Calibração:** Geração de dados, splits, subamostragens, inicializações de VQCs (`init_seed`) e meta-modelos derivam deterministicamente de `numpy.random.SeedSequence` a partir de `master_seed = 20261220`. A calibração dos parâmetros de ruído $\sigma_f$ usa uma semente estritamente disjunta (`calibration_seed = 20260101 != master_seed`), sendo congelada antes da execução final.
@@ -78,7 +78,7 @@ Multiplicador de separabilidade: $s_{\text{sep}} = 1{,}0$ (`Média`) e $s_{\text
 | `F02` | `multimodal_blobs` | $d_{\text{block}}$ | 6 centróides em $\mathbb{R}^{d_{\text{block}}}$ amostrados de $\mathcal{N}(0, (2{,}2 \cdot s_{\text{sep}})^2 I)$ com distância mínima inter-classe $\ge 2{,}5 \cdot s_{\text{sep}}$ (3 por classe, pesos iguais). $\mathbf{x} \mid (y, c) \sim \mathcal{N}(\boldsymbol{\mu}_{y,c}, \sigma_f^2 I)$. | $(0{,}65, 0{,}95, 1{,}35)$ |
 | `F03` | `moons_embedded` | $2$ | $\theta \sim \mathcal{U}[0, \pi]$. Classe 0: $(\cos\theta, \sin\theta)$; Classe 1: $(1 - \cos\theta, 1 - \sin\theta - 0{,}5 \cdot s_{\text{sep}})$. Aplica-se **padronização isotrópica global** em $\mathbf{u}$, projeta-se via $A\tilde{\mathbf{u}} + \boldsymbol{\epsilon}_\perp$ e soma-se ruído $\sigma_f$. | $(0{,}15, 0{,}28, 0{,}45)$ |
 | `F04` | `concentric_shells` | $d_{\text{block}}$ | Direção uniforme $\mathbf{v} = \mathbf{g}/\|\mathbf{g}\|_2$ com $\mathbf{g} \sim \mathcal{N}(0, I_{d_{\text{block}}})$. Raio $r \mid (y=0) \sim \max(0{,}1, \mathcal{N}(r_0, \sigma_f^2))$ e $r \mid (y=1) \sim \max(0{,}1, \mathcal{N}(r_1, \sigma_f^2))$ com $r_0 = 1{,}0$, $r_1 = 1{,}0 + 1{,}2 \cdot s_{\text{sep}}$; $\mathbf{x}_{\text{block}} = r\mathbf{v}$ (sem ruído aditivo adicional fora do raio). | $(0{,}16, 0{,}28, 0{,}45)$ |
-| `F05` | `intertwined_spirals` | $2$ | $t \sim \mathcal{U}[0{,}25, 1{,}0]$, $\alpha = 3\pi t$, $\rho = t \cdot s_{\text{sep}}$. Classe 0: $(\rho\cos\alpha, \rho\sin\alpha)$; Classe 1: $(-\rho\cos\alpha, -\rho\sin\alpha)$. Aplica-se **padronização isotrópica global** em $\mathbf{u}$, projeta-se via $A\tilde{\mathbf{u}} + \boldsymbol{\epsilon}_\perp$ e soma-se ruído $\sigma_f$. | $(0{,}12, 0{,}22, 0{,}36)$ |
+| `F05` | `intertwined_spirals` | $2$ | $t \sim \mathcal{U}[0{,}25, 1{,}0]$, raio fixo $\rho = t$ e frequência angular $\alpha = (3\pi / s_{\text{sep}}) \cdot t$ (1,5 voltas em `Média` $s_{\text{sep}}=1{,}0$ com espaçamento radial $\Delta\rho = 1/3$; ~2,31 voltas em `Baixa` $s_{\text{sep}}=0{,}65$ com $\Delta\rho = 0{,}65/3$, comprimindo os braços em 35% de forma invariante à escala global). Classe 0: $(\rho\cos\alpha, \rho\sin\alpha)$; Classe 1: $(-\rho\cos\alpha, -\rho\sin\alpha)$. Aplica-se **padronização isotrópica global** em $\mathbf{u}$, projeta-se via $A\tilde{\mathbf{u}} + \boldsymbol{\epsilon}_\perp$ e soma-se ruído $\sigma_f$. | $(0{,}12, 0{,}22, 0{,}36)$ |
 | `F06` | `generalized_xor` | $2$ | 4 vértices $(\pm m, \pm m)$ com $m = 1{,}0 \cdot s_{\text{sep}}$: Classe 0 em $\{(-m,-m),(+m,+m)\}$; Classe 1 em $\{(-m,+m),(+m,-m)\}$. $\mathbf{u} \sim \mathcal{N}(\text{vértice}, 0{,}25^2 I_2)$ (sem padronização extra), projetado via $A\mathbf{u} + \boldsymbol{\epsilon}_\perp$ + ruído $\sigma_f$. | $(0{,}18, 0{,}32, 0{,}52)$ |
 | `F07` | `checkerboard_periodic` | $2$ | $\mathbf{u}_0 \sim \mathcal{U}[0, 3]^2$ com margem $\delta = 0{,}10 \cdot s_{\text{sep}}$ das bordas internas $\{1, 2\}$; $y = (\lfloor u_{0,1} \rfloor + \lfloor u_{0,2} \rfloor) \bmod 2$. Aplica-se **padronização isotrópica global** em $\mathbf{u}_0$, projeta-se via $A\tilde{\mathbf{u}} + \boldsymbol{\epsilon}_\perp$ + ruído $\sigma_f$. | $(0{,}10, 0{,}20, 0{,}34)$ |
 | `F08` | `multiplicative_parity` | $4$ | $\mathbf{u} \sim \mathcal{N}(0, I_4)$ com rejeição exigindo $|u_j| \ge 0{,}25 \cdot s_{\text{sep}}$ ($j=1..4$); $y = \mathbb{I}[\prod_{j=1}^4 u_j > 0]$. Projeta-se via $A\mathbf{u} + \boldsymbol{\epsilon}_\perp$ ($A \in \mathbb{R}^{d_{\text{block}} \times 4}$) + ruído $\sigma_f$. | $(0{,}12, 0{,}24, 0{,}42)$ |
@@ -93,9 +93,9 @@ Antes da Fase 1, executa-se uma calibração dedicada exclusivamente sobre **sem
 
 ---
 
-### 2.2. Benchmark Real Externo (12 Datasets Tabulares Numéricos)
+### 2.2. Benchmark Externo (12 Datasets Tabulares Numéricos: 11 Observacionais + 1 Simulado Externo)
 
-Destinado à **avaliação externa exploratória** (transferência *zero-shot* sintético $\to$ real e validação interna LODO-CV nos reais).
+Destinado à **avaliação externa exploratória** (transferência *zero-shot* sintético $\to$ externo e validação interna LODO-CV). Para evitar confusão metodológica em `H5`, os 12 datasets são classificados explicitamente em **11 observacionais/coletados** e **1 externo simulado por Monte Carlo (`magic_gamma_telescope`)**, sendo os resultados reportados tanto para os 12 externos quanto para o subconjunto estritamente observacional (11 bases).
 
 - **Critérios estritos de inclusão:**
   1. Classificação binária bem definida (nativamente binária ou binarização 1-vs-rest explícita);
@@ -103,38 +103,43 @@ Destinado à **avaliação externa exploratória** (transferência *zero-shot* s
   3. **100% atributos numéricos contínuos/inteiros** (excluídos datasets com atributos categóricos);
   4. **Sem estrutura conhecida de série temporal, sujeitos repetidos, múltiplos ângulos de medição ou ensembles acoplados** (excluídos `EEG Eye State`, `Parkinsons`, `phoneme`, `climate_model_crashes`, `sonar` e `kc2`);
   5. $d_{\text{orig}} \ge 4$ (zero *padding* artificial);
-  6. **Rastreabilidade obrigatória antes da Fase 2:** `source` (`openml` / `sklearn` / `uci`), `source_id`, `version`, `license`, `n_samples_raw`, `n_features_raw` e `sha256` gravados em `configs/datasets/real_manifest.yaml`.
+  6. **Rastreabilidade obrigatória antes da Fase 2:** `source` (`openml` / `sklearn` / `uci`), `source_id`, `version`, `license`, `external_origin_type` (`observational` | `monte_carlo_sim`), `n_samples_raw`, `n_features_raw` e `sha256` gravados em `configs/datasets/real_manifest.yaml`.
 
-#### Catálogo Selecionado de 12 Datasets Reais (4 em $d=4$ e 8 em $d=8$)
+#### Catálogo Selecionado de 12 Datasets Externos (4 em $d=4$ e 8 em $d=8$)
 
-| # | Dataset | Domínio | $N_{\text{orig}}$ | $d_{\text{orig}}$ | $d_{\text{target}}$ | Redução / Tratamento Especial Documentado |
-|---|---|---|---|---|---|---|
-| 1 | `banknote_authentication` | Finanças / Imagem | 1.372 | 4 | 4 | Nativo ($d=4$), subamostra estratificada $N=300$ (`primary`) |
-| 2 | `blood_transfusion` | Medicina | 748 | 4 | 4 | Nativo ($d=4$), subamostra estratificada $N=300$ (`primary`) |
-| 3 | `vertebral_column_2c` | Biomecânica | 310 | 6 | 4 | 1 linha por paciente (Normal vs. Abnormal); PCA no fold ($6 \to 4$); subamostra $N=300$ |
-| 4 | `raisin` | Agricultura | 900 | 7 | 4 | 1 linha por unidade (Kecimen vs. Besni); PCA no fold ($7 \to 4$); subamostra $N=300$ |
-| 5 | `pima_indians_diabetes` | Medicina | 768 | 8 | 8 | Nativo ($d=8$); **zeros impossíveis em `Glucose, BloodPressure, SkinThickness, Insulin, BMI` convertidos para `NaN` antes da imputação por mediana dentro de cada fold**; subamostra $N=300$ |
-| 6 | `htru2_pulsar` | Astrofísica | 17.898 | 8 | 8 | Nativo ($d=8$, desbalanceado real ~9% positivos); subamostra estratificada $N=300$ |
-| 7 | `magic_gamma_telescope` | Física de Partículas | 19.020 | 10 | 8 | PCA no fold ($10 \to 8$), subamostra estratificada $N=300$ |
-| 8 | `wine_class1_vs_rest` | Química | 178 | 13 | 8 | Alvo explícito: classe 1 ($N_1=71$) vs. classes 0+2 ($N_0=107$); sem subamostragem (`full`); PCA no fold ($13 \to 8$) |
-| 9 | `breast_cancer_wisconsin` | Medicina | 569 | 30 | 8 | PCA no fold ($30 \to 8$), subamostra estratificada $N=300$ |
-| 10 | `ionosphere` | Radar | 351 | 34 | 8 | Remoção automática de colunas constantes (atributo 2) dentro do fold; PCA no fold ($\to 8$); subamostra $N=300$ |
-| 11 | `qsar_biodegradation` | Quimioinformática | 1.055 | 41 | 8 | 1 linha por molécula única; PCA no fold ($41 \to 8$); subamostra $N=300$ |
-| 12 | `spambase` | Texto / Frequências | 4.601 | 57 | 8 | 1 linha por e-mail; PCA no fold ($57 \to 8$); subamostra $N=300$ |
+| # | Dataset | Origem | Domínio | $N_{\text{orig}}$ | $d_{\text{orig}}$ | $d_{\text{target}}$ | Redução / Tratamento Especial Documentado |
+|---|---|---|---|---|---|---|---|
+| 1 | `banknote_authentication` | Observacional | Finanças / Imagem | 1.372 | 4 | 4 | Nativo ($d=4$), subamostra estratificada $N=300$ (`primary`) |
+| 2 | `blood_transfusion` | Observacional | Medicina | 748 | 4 | 4 | Nativo ($d=4$), subamostra estratificada $N=300$ (`primary`) |
+| 3 | `vertebral_column_2c` | Observacional | Biomecânica | 310 | 6 | 4 | 1 linha por paciente (Normal vs. Abnormal); PCA no fold ($6 \to 4$); subamostra $N=300$ |
+| 4 | `raisin` | Observacional | Agricultura | 900 | 7 | 4 | 1 linha por unidade (Kecimen vs. Besni); PCA no fold ($7 \to 4$); subamostra $N=300$ |
+| 5 | `pima_indians_diabetes` | Observacional | Medicina | 768 | 8 | 8 | Nativo ($d=8$); **zeros impossíveis em `Glucose, BloodPressure, SkinThickness, Insulin, BMI` convertidos para `NaN` antes da imputação por mediana dentro de cada fold**; subamostra $N=300$ |
+| 6 | `htru2_pulsar` | Observacional | Astrofísica | 17.898 | 8 | 8 | Nativo ($d=8$, desbalanceado real ~9% positivos); subamostra estratificada $N=300$ |
+| 7 | `magic_gamma_telescope` | **Monte Carlo (Sim. Externa)** | Física de Partículas | 19.020 | 10 | 8 | Simulador físico externo (separado no recorte observacional de `H5`); PCA no fold ($10 \to 8$); subamostra $N=300$ |
+| 8 | `wine_class1_vs_rest` | Observacional | Química | 178 | 13 | 8 | Alvo explícito: classe 1 ($N_1=71$) vs. classes 0+2 ($N_0=107$); sem subamostragem (`full`); PCA no fold ($13 \to 8$) |
+| 9 | `breast_cancer_wisconsin` | Observacional | Medicina | 569 | 30 | 8 | PCA no fold ($30 \to 8$), subamostra estratificada $N=300$ |
+| 10 | `ionosphere` | Observacional | Radar | 351 | 34 | 8 | Remoção automática de colunas constantes (atributo 2) dentro do fold; PCA no fold ($\to 8$); subamostra $N=300$ |
+| 11 | `qsar_biodegradation` | Observacional | Quimioinformática | 1.055 | 41 | 8 | 1 linha por molécula única; PCA no fold ($41 \to 8$); subamostra $N=300$ |
+| 12 | `spambase` | Observacional *(curado)* | Texto / Frequências | 4.601 | 57 | 8 | 1 linha por e-mail (coleção curada de fontes específicas — limitação registrada em validade externa); PCA no fold ($57 \to 8$); subamostra $N=300$ |
 
 - **Análise de sensibilidade da subamostragem (`subsample_variant_id`):** datasets com $N \le 300$ usam `subsample_variant_id = "full"`; os demais usam `subsample_variant_id = "primary"` ($N=300$ estratificado determinístico) no benchmark principal. Para quantificar sensibilidade, os 3 maiores datasets (`magic_gamma_telescope`, `htru2_pulsar`, `spambase`) são adicionalmente avaliados com `subsample_variant_id` $\in \{\text{"sens\_1"}, \text{"sens\_2"}\}$ como diagnóstico separado, **jamais entrando como datasets duplicados no meta-learning**.
 
 ---
 
-## 3. Pré-Processamento Estritamente Aninhado em Dois Níveis
+## 3. Pré-Processamento Separado (Modelos vs. Meta-Features) e Aninhamento em Dois Níveis
+
+Separamos explicitamente dois pipelines ajustados **exclusivamente sobre dados de treino**:
+
+- **`ModelTransformPipeline` (entrada dos modelos QML e clássicos):** `SimpleImputer(median)` $\to$ `VarianceThreshold(0)` $\to$ `StandardScaler` $\to$ `PCA(d_target)` condicional (quando $d_{\text{orig}} \notin \{4, 8\}$) + `StandardScaler` pós-PCA.
+- **`MetaFeatureTransformPipeline` (extração de $\mathbf{m}_D$ nos Sets A, B, C e D):** `SimpleImputer(median)` $\to$ `VarianceThreshold(0)` $\to$ `StandardScaler` — **sem PCA**, evitando decorrelação artificial ($\operatorname{Corr} \approx I$) que destruiria `mean_abs_feature_corr`, `max_abs_feature_corr`, `pca_effective_rank_ratio` e medidas correlacionais da `PyMFE`.
 
 Para cada fold externo $f \in \{0, \dots, 4\}$ com partição $(D_{\text{tr}}^{(f)}, D_{\text{te}}^{(f)})$:
 
 1. **Sub-nível interno (tuning de hiperparâmetros ou seleção de épocas):**
-   - **QKernels e Clássicos (3-fold Stratified CV interno em $D_{\text{tr}}^{(f)}$):** em cada fold interno $g \in \{0, 1, 2\}$, ajusta-se `TransformPipeline` (`SimpleImputer(median)` $\to$ `VarianceThreshold(0)` $\to$ `StandardScaler` $\to$ `PCA(d_target)` se aplicável + `StandardScaler` pós-PCA) **exclusivamente em $D_{\text{in-tr}}^{(f,g)}$**. Para PQK, computa-se $\gamma_{\text{med}} = 1 / \operatorname{median}_{a<b} \|\mathbf{v}(x_a) - \mathbf{v}(x_b)\|_2^2$ **exclusivamente sobre $D_{\text{in-tr}}^{(f,g)}$**. Seleciona-se o hiperparâmetro de maior ROC-AUC médio interno.
+   - **QKernels e Clássicos (3-fold Stratified CV interno em $D_{\text{tr}}^{(f)}$):** em cada fold interno $g \in \{0, 1, 2\}$, ajusta-se `ModelTransformPipeline` **exclusivamente em $D_{\text{in-tr}}^{(f,g)}$**. Para PQK, computa-se $\gamma_{\text{med}} = 1 / \operatorname{median}_{a<b} \|\mathbf{v}(x_a) - \mathbf{v}(x_b)\|_2^2$ **exclusivamente sobre $D_{\text{in-tr}}^{(f,g)}$**. Seleciona-se o hiperparâmetro de maior ROC-AUC médio interno.
    - **VQCs (protocolo simétrico de 2 passos — paridade de 100% dos dados de treino):**
-     - *Passo 1 (seleção de época $T^*$):* divide-se $D_{\text{tr}}^{(f)}$ estratificadamente em 85% treino interno ($D_{\text{fit}}$) e 15% validação interna ($D_{\text{es}}$); ajusta-se `TransformPipeline` **exclusivamente em $D_{\text{fit}}$**; treina-se o VQC a partir de $\theta_0(\text{init\_seed})$ por até 80 épocas com *early stopping* (paciência 15 sobre ROC-AUC em $D_{\text{es}}$), registrando $T^* = \max(5, t_{\text{best}})$.
-     - *Passo 2 (reajuste final em 100% de $D_{\text{tr}}^{(f)}$):* ajusta-se um novo `TransformPipeline` em **100% de $D_{\text{tr}}^{(f)}$**, reinicializa-se o VQC exatamente na mesma semente $\theta_0(\text{init\_seed})$ e treina-se por exatamente $T^*$ épocas fixas em **100% de $D_{\text{tr}}^{(f)}$** (sem olhar $D_{\text{te}}^{(f)}$).
+     - *Passo 1 (seleção de época $T^*$):* divide-se $D_{\text{tr}}^{(f)}$ estratificadamente em 85% treino interno ($D_{\text{fit}}$) e 15% validação interna ($D_{\text{es}}$); ajusta-se `ModelTransformPipeline` **exclusivamente em $D_{\text{fit}}$**; treina-se o VQC a partir de $\theta_0(\text{init\_seed})$ com Adam e *cosine annealing* (`lr: 0.05 -> 0.005`, `T_max = 80`) por até 80 épocas com *early stopping* (paciência 15 sobre ROC-AUC em $D_{\text{es}}$), registrando $T^* = \max(5, t_{\text{best}})$.
+     - *Passo 2 (reajuste final em 100% de $D_{\text{tr}}^{(f)}$):* ajusta-se um novo `ModelTransformPipeline` em **100% de $D_{\text{tr}}^{(f)}$**, reinicializa-se o VQC exatamente na mesma semente $\theta_0(\text{init\_seed})$ e treina-se por exatamente $T^*$ épocas fixas com o **scheduler *cosine annealing* recalibrado para `T_max = T*`** (`lr: 0.05 -> 0.005` ao longo das $T^*$ épocas, completando o ciclo de convergência).
 2. **Avaliação externa:** o pipeline final ajustado em 100% de $D_{\text{tr}}^{(f)}$ é avaliado uma única vez em $D_{\text{te}}^{(f)}$, gravando as predições individuais em `predictions.parquet`.
 
 ### Transformações de Codificação Quântica
@@ -168,7 +173,7 @@ Para cada fold externo $f \in \{0, \dots, 4\}$ com partição $(D_{\text{tr}}^{(
   2. **KTA não-centrado:** $\operatorname{KTA}(K, Y) = \frac{\langle K, Y \rangle_F}{\|K\|_F \|Y\|_F}$.
   3. **KTA centrado (Cortes et al., 2012):** com $H = I_{N_{\text{tr}}} - \frac{1}{N_{\text{tr}}}\mathbf{1}\mathbf{1}^\top$, $K_c = H K H$, $Y_c = H Y H$:
      $$\operatorname{CKTA}(K, Y) = \frac{\langle K_c, Y_c \rangle_F}{\|K_c\|_F \|Y_c\|_F}$$
-  4. **Concentração fora da diagonal:** média e variância amostral (`ddof=1`) sobre o **triângulo superior estrito** $\mathcal{U} = \{K_{ab} : 1 \le a < b \le N_{\text{tr}}\}$ (sem diagonal e sem duplicação simétrica).
+  4. **Concentração fora da diagonal:** média e variância amostral (`ddof=1`) sobre o **triângulo superior estrito** $\mathcal{U} = \{K_{ab} : 1 \le a < b \le N_{\text{tr}}\}$ (sem diagonal e sem duplicação simétrica) — usada em `H4a` para diagnosticar **tendência empírica de concentração** entre $d=4$ e $d=8$ (sem alegar demonstração de lei exponencial a partir de dois pontos).
   5. **Effective Rank da matriz de Gram (não centralizada, Roy & Vetterli, 2007):** sendo $\{\lambda_k\}$ os autovalores de $K$ com $\lambda_k > 10^{-12}$ e $p_k = \lambda_k / \sum_m \lambda_m$:
      $$\operatorname{erank}(K) = \exp\!\left(-\sum_k p_k \ln p_k\right), \qquad \operatorname{erank\_ratio}(K) = \frac{\operatorname{erank}(K)}{N_{\text{tr}}}$$
 
@@ -200,7 +205,10 @@ $$\sigma_{\text{fold}} = \sqrt{\frac{1}{F-1}\sum_{f=1}^{F}(\bar{A}_f - \mu_{D,i}
 
 - **Para VQCs ($S=3$):**
   $$\sigma_{\text{seed}} = \sqrt{\frac{1}{F}\sum_{f=1}^{F}\frac{1}{S-1}\sum_{s=1}^{S}(A_{f,s} - \bar{A}_f)^2}, \qquad \sigma_{\text{total}} = \sqrt{\frac{1}{FS - 1}\sum_{f=1}^{F}\sum_{s=1}^{S}(A_{f,s} - \mu_{D,i})^2}$$
-- **Para QKernels e Clássicos ($S=1$):** `roc_auc_std_seeds` é explicitamente **`NaN` (`N/A`)** — **jamais `0.0`** — e $\sigma_{\text{total}} = \sigma_{\text{fold}}$.
+  **Métricas quantitativas de impacto de inicialização (`H4b`):**
+  - `seed_variance_share` $= \dfrac{\sigma_{\text{seed}}^2}{\sigma_{\text{fold}}^2 + \sigma_{\text{seed}}^2}$ (definida como `0.0` se o denominador for $< 10^{-12}$): mede a fração da dispersão devida às sementes de inicialização.
+  - `seed_rank_flip_rate`: fração dos datasets onde variar a semente individual $s \in \{0, 1, 2\}$ (comparando o ranking médio por semente $\bar{A}_{\cdot, s}$) altera a configuração VQC líder ou inverte a liderança entre melhor VQC e melhor Quantum Kernel.
+- **Para QKernels e Clássicos ($S=1$):** `roc_auc_std_seeds` e `seed_variance_share` são explicitamente **`NaN` (`N/A`)** — **jamais `0.0`** — e $\sigma_{\text{total}} = \sigma_{\text{fold}}$.
 
 ### 4.4. Baselines Clássicos Calibrados (3 Modelos)
 
@@ -213,35 +221,40 @@ Avaliados com 3-fold CV interno aninhado sobre ROC-AUC e `class_weight="balanced
 
 ## 5. Meta-Features ($\mathbf{m}_D$) e Descritores de Circuito ($\mathbf{c}_i$)
 
-### 5.1. Conjuntos de Meta-Features (Ablação A / B / C / D)
+### 5.1. Conjuntos de Meta-Features (Ablação A / B / C / D — Pipeline Pré-PCA)
 
-Extraídas exclusivamente sobre os 5 conjuntos de treino externos (após `TransformPipeline` ajustado em cada fold) e agregadas por média (com desvio entre folds auditado):
+Extraídas exclusivamente sobre os 5 conjuntos de treino externos utilizando **`MetaFeatureTransformPipeline` (pré-PCA, preservando correlações e posto efetivo originais)** e agregadas por média entre as 5 partições (com desvio padrão entre folds auditado). Em tempo de inferência sobre um novo problema dado $D_{\text{support}}$, aplica-se o **exato mesmo procedimento de média em 5 partições estratificadas de 80% de $D_{\text{support}}$**.
 
 | Conjunto | Composição Exata | Papel Científico |
 |---|---|---|
 | **Set A** | `problexity` (`ComplexityCalculator`, 22 métricas) | Referência padrão da literatura |
 | **Set B** | **Set A** + os **10 descritores estatísticos/informacionais** definidos abaixo | Extensão parcimoniosa de distribuição/dependência |
 | **Set C** | `pymfe.MFE(groups=["general", "statistical", "info-theory", "complexity"], summary=["mean", "sd"], random_state=fold_seed)` + auditoria de sobreposição com Set A + filtragem/seleção dentro dos folds | Avaliação ampla da `PyMFE` |
-| **Set D** *(diagnóstico)* | **Set B** + `pymfe.MFE(groups=["landmarking"], features=["one_nn", "naive_bayes", "linear_discr", "best_node"], summary=["mean", "sd"], score="balanced-accuracy", num_cv_folds=5, shuffle_cv_folds=True, lm_sample_frac=1.0, random_state=fold_seed)` | Separa meta-features intrínsecas de *landmarking* clássico |
+| **Set D** *(diagnóstico)* | **Set B** + `pymfe.MFE(groups=["landmarking"], features=["one_nn", "naive_bayes", "linear_discr", "best_node"], summary=["mean", "sd"], score="balanced-accuracy", num_cv_folds=5, shuffle_cv_folds=True, lm_sample_frac=1.0, random_state=fold_seed)` *(nota: o 5-fold CV interno do `PyMFE` opera sobre a matriz padronizada pré-PCA do suporte de treino como descritor fixo, sem nunca tocar dados de teste externos)* | Separa meta-features intrínsecas de *landmarking* clássico |
 
-#### Definição Exata dos 10 Descritores do Set B (sobre $(X_{\text{tr,std}}, y_{\text{tr}})$)
+#### Definição Exata dos 10 Descritores do Set B (sobre $(X_{\text{tr,prePCA,std}}, y_{\text{tr}})$)
 
-1. `n_features`: $d \in \{4, 8\}$.
-2. `log_n_over_d`: $\ln(N_{\text{tr}} / d)$ (colinear com $d$ nos sintéticos de $N$ fixo; informativo na transferência para reais de $N$ variável).
+1. `n_features_model`: $d_{\text{target}} \in \{4, 8\}$ (dimensionalidade efetivamente fornecida aos modelos, evitando extrapolação OOD em `Ridge` nos datasets externos de até 57 colunas; `n_features_raw` $= d_{\text{orig}}$ e `pca_var_explained` são registrados como metadados diagnósticos no manifesto).
+2. `log_n_over_d_model`: $\ln(N_{\text{tr}} / d_{\text{target}})$ (colinear com $d_{\text{target}}$ nos sintéticos de $N$ fixo; informativo nos externos onde $N_{\text{tr}}$ varia).
 3. `minority_class_ratio`: $\min(N_{\text{tr},0}, N_{\text{tr},1}) / N_{\text{tr}} \in (0, 0{,}5]$ (sobre os rótulos observados).
-4. `mean_feature_entropy`: média em $j \in \{1..d\}$ de $H(X_j) = -\sum_{b=1}^{B} p_{j,b} \ln p_{j,b}$ (*nats*), com $B = \lceil \log_2(N_{\text{tr}}) \rceil + 1$ bins equidistantes (Sturges).
-5. `mean_mutual_info_target`: média de `mutual_info_classif(X_tr_std, y_tr, n_neighbors=5, random_state=fold_seed)` (*nats*).
+4. `mean_feature_entropy`: média em $j \in \{1..d_{\text{pre}}\}$ de $H(X_j) = -\sum_{b=1}^{B} p_{j,b} \ln p_{j,b}$ (*nats*), com $B = \lceil \log_2(N_{\text{tr}}) \rceil + 1$ bins equidistantes (Sturges) sobre a matriz padronizada pré-PCA.
+5. `mean_mutual_info_target`: média de `mutual_info_classif(X_tr_prePCA_std, y_tr, n_neighbors=5, random_state=fold_seed)` (*nats*).
 6. `max_mutual_info_target`: máximo da estimativa acima.
-7. `mean_abs_feature_corr`: média de $|r_{jk}|$ (Pearson) sobre $j < k$.
-8. `max_abs_feature_corr`: máximo de $|r_{jk}|$ sobre $j < k$.
-9. `mean_excess_kurtosis`: média de `scipy.stats.kurtosis(X_tr_std, axis=0, fisher=True, bias=False)`.
-10. `pca_effective_rank_ratio`: $\frac{1}{d}\exp(-\sum_{\lambda_k > 0} p_k \ln p_k)$ com $p_k = \lambda_k / \sum_m \lambda_m$ sobre autovalores da matriz de correlação de $X_{\text{tr,std}}$ (Roy & Vetterli, 2007).
+7. `mean_abs_feature_corr`: média de $|r_{jk}|$ (Pearson) sobre $j < k$ na matriz pré-PCA.
+8. `max_abs_feature_corr`: máximo de $|r_{jk}|$ sobre $j < k$ na matriz pré-PCA.
+9. `mean_excess_kurtosis`: média de `scipy.stats.kurtosis(X_tr_prePCA_std, axis=0, fisher=True, bias=False)`.
+10. `pca_effective_rank_ratio`: $\frac{1}{d_{\text{pre}}}\exp(-\sum_{\lambda_k > 0} p_k \ln p_k)$ com $p_k = \lambda_k / \sum_m \lambda_m$ sobre autovalores da matriz de correlação de $X_{\text{tr,prePCA,std}}$ (Roy & Vetterli, 2007).
 
 ### 5.2. Descritores Estruturais das Configurações Quânticas ($\mathbf{c}_i$)
 
 Extraídos do circuito PennyLane compilado em `{RX, RY, RZ, H, CNOT}` (incluindo decomposição de `MottonenStatePreparation` para `amplitude`):
 
-- **Categóricos (`c_i_cat`, via One-Hot):** `paradigm` $\in \{\text{fqk}, \text{pqk}, \text{vqc\_std}, \text{vqc\_reup}\}$; `encoding_family` $\in \{\text{angle\_ry}, \text{zz\_iqp}, \text{amplitude}\}$; `entanglement_topology` $\in \{\text{none}, \text{linear}, \text{ring}, \text{generic\_state\_prep}\}$; flags binárias `is_kernel`, `is_projected_kernel`, `uses_reuploading`, `has_entanglement`.
+- **Categóricos (`c_i_cat`, via One-Hot):**
+  - `paradigm` $\in \{\text{fqk}, \text{pqk}, \text{vqc\_std}, \text{vqc\_reup}\}$;
+  - `encoding_family` $\in \{\text{angle\_ry}, \text{zz\_iqp}, \text{amplitude}\}$;
+  - `encoding_entanglement_topology` $\in \{\text{none}, \text{ring}, \text{generic\_state\_prep}\}$;
+  - `ansatz_entanglement_topology` $\in \{\text{none}, \text{linear}, \text{ring}\}$ (`"none"` para Quantum Kernels e VQCs `Product`; ex.: `vqc_std_amp_he` recebe `(generic_state_prep, linear)`);
+  - Flags binárias: `is_kernel`, `is_projected_kernel`, `uses_reuploading`, `has_entanglement`.
 - **Numéricos estruturais (`c_i_num`):**
   - Recursos e camadas: `n_qubits`, `qubits_per_feature`, `n_data_layers`;
   - Decomposição de parâmetros treináveis: `n_ansatz_params`, `n_encoding_params`, `n_classical_readout_params`, `n_trainable_params_total`;
@@ -260,7 +273,9 @@ Extraídos do circuito PennyLane compilado em `{RX, RY, RZ, H, CNOT}` (incluindo
   2. **`Ridge` (formulação única fechada — sem alternativa solta):** `StandardScaler` sobre $\mathbf{m}_D$ e $\mathbf{c}_{i,\text{num}}$, construção explícita dos termos de interação $\mathbf{m}_D \otimes \mathbf{c}_i$ concatenados a $[\mathbf{m}_D, \mathbf{c}_i]$, seguido de `Ridge` com `alpha` $\in \{10^{-2}, 10^{-1}, 1{,}0, 10{,}0, 10^2, 10^3\}$.
   3. **`RandomForestRegressor`:** `n_estimators = 300`, `max_depth` $\in \{4, 8, \text{None}\}$, `min_samples_leaf` $\in \{1, 3, 5\}$, `max_features` $\in \{\text{"sqrt"}, 0{,}5, 1{,}0\}$.
   4. **`ExtraTreesRegressor`:** mesma grade do `RandomForestRegressor`.
-- **Ablação Pareada de $\mathbf{c}_i$ (`H2`):** avaliada usando o **mesmo algoritmo regressor** (`HistGradientBoostingRegressor` e `Ridge`): `Ablation-0` (Multi-Output em $\mathbf{m}_D$), `Ablation-1` ($[\mathbf{m}_D, \text{one-hot}(\text{config\_id})]$), `Ablation-2` ($[\mathbf{m}_D, \mathbf{c}_{i,\text{cat}}]$) e `Ablation-3` ($[\mathbf{m}_D, \mathbf{c}_{i,\text{cat}}, \mathbf{c}_{i,\text{num}}]$).
+- **Ablação de $\mathbf{c}_i$ (`H2`):**
+  - **Teste estritamente pareado de $\mathbf{c}_i$ (mesmo algoritmo regressor conjunto — `HistGradientBoostingRegressor` e `Ridge`):** `Ablation-1` ($[\mathbf{m}_D, \text{one-hot}(\text{config\_id})]$) vs. `Ablation-2` ($[\mathbf{m}_D, \mathbf{c}_{i,\text{cat}}]$) vs. `Ablation-3` ($[\mathbf{m}_D, \mathbf{c}_{i,\text{cat}}, \mathbf{c}_{i,\text{num}}]$).
+  - **Baseline de formulação (compartilhamento de parâmetros):** `Ablation-0` (*Multi-Output*: 12 regressores independentes $g_i(\mathbf{m}_D) \to \mu_{D,i}$), reportado separadamente sem ser tratado como teste isolado de $\mathbf{c}_i$.
 
 ### 6.2. Fórmulas das Métricas de Recomendação, Desempate e Inferência
 
@@ -276,7 +291,7 @@ Seja $\hat{\boldsymbol{\mu}}_D$ o vetor de desempenhos previstos para as 12 conf
 - **Correlação de Ranking:** Kendall $\tau_b$ e Spearman $\rho$ entre $\hat{\boldsymbol{\mu}}_D$ e $\boldsymbol{\mu}_D$.
 - **Validação e Inferência Conservadora ($n = 12$ Famílias):**
   - *Nested Leave-One-Family-Out CV* (12 folds externos; `GroupKFold(n_splits=5)` interno minimizando *mean Recommendation Regret*).
-  - Como os 12 folds LOFO compartilham 10/11 dos dados de treino entre si, **tanto o *bootstrap* agrupado por família (10.000 reamostragens) quanto o teste pareado de Wilcoxon** herdam correlação de treinamento e têm poder limitado em $n = 12$. Portanto, reportam-se em conjunto: (i) diferença média/mediana de *regret* agregada por família ($n=12$) e tabela completa por família individual, (ii) ICs de 95% via *bootstrap* agrupado por família como medida descritiva de dispersão, e (iii) Wilcoxon pareado *one-sided* com correção de Holm-Bonferroni (2 comparações primárias para `HistGradientBoostingRegressor`; 8 comparações na análise secundária) como evidência complementar conservadora. Os 12 datasets reais são avaliados em modo **exploratório** (*zero-shot* + LODO-CV).
+  - Como os 12 folds LOFO compartilham 10/11 dos dados de treino entre si, **tanto o *bootstrap* agrupado por família (10.000 reamostragens) quanto o teste pareado de Wilcoxon** herdam correlação de treinamento e têm poder limitado em $n = 12$. Portanto, reportam-se em conjunto: (i) diferença média/mediana de *regret* agregada por família ($n=12$) e tabela completa por família individual, (ii) ICs de 95% via *bootstrap* agrupado por família como medida descritiva de dispersão, e (iii) Wilcoxon pareado *one-sided* com correção de Holm-Bonferroni (2 comparações primárias para `HistGradientBoostingRegressor`; 8 comparações na análise secundária) como evidência complementar conservadora. Os 12 datasets externos são avaliados em modo **exploratório** (*zero-shot* + LODO-CV), reportando separadamente o total (12) e o recorte estritamente observacional (11).
 
 ---
 

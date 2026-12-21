@@ -1,6 +1,6 @@
 # Arquitetura de Software e Engenharia Experimental — QML Model Selection Lab
 
-**Versão:** `v1.0-rc2` *(revisada após 2ª auditoria; pronta para validação final e congelamento como `v1.0.0`)*  
+**Versão:** `v1.0.0` *(congelada após 3 rodadas de auditoria)*  
 **Pacote Python:** `qml_model_selection` (Python $\ge 3.11$, gerenciado via `uv` + `pyproject.toml`)
 
 ---
@@ -53,16 +53,16 @@ qml-model-selection/
 │   │       └── loader.py           # Ingestão OpenML/sklearn, limpeza Pima, subamostragem e verificação SHA-256
 │   │
 │   ├── preprocessing/
-│   │   └── transforms.py           # TransformPipeline fit-on-train-only (Imputer, ConstDrop,
-│   │                               # StandardScaler, PCA condicional, tanh-angle, norm-amplitude)
+│   │   └── transforms.py           # ModelTransformPipeline (com PCA condicional) separado de
+│   │                               # MetaFeatureTransformPipeline (pré-PCA), ambos fit-on-train-only
 │   │
 │   ├── features/
-│   │   ├── base.py                 # Interface MetaFeatureExtractor (agnóstica à biblioteca)
-│   │   ├── problexity_ext.py       # Set A: wrapper seguro de problexity (22 métricas)
-│   │   ├── stats_info_ext.py       # Set B: 10 descritores matemáticos exatamente definidos
+│   │   ├── base.py                 # Interface MetaFeatureExtractor (agnóstica à biblioteca; média em 5 splits 80%)
+│   │   ├── problexity_ext.py       # Set A: wrapper seguro de problexity (22 métricas, pré-PCA)
+│   │   ├── stats_info_ext.py       # Set B: 10 descritores matemáticos (pré-PCA + n_features_model)
 │   │   ├── pymfe_ext.py            # Set C (intrínsecos) e Set D (landmarking balanced-accuracy, 5-fold CV)
 │   │   └── circuit_descriptors.py  # Extração de c_i compilado em {RX,RY,RZ,H,CNOT} (encoding vs. ansatz,
-│   │                               # decomposição de parâmetros; interface extensível para v2)
+│   │                               # encoding/ansatz_entanglement_topology, decomposição de parâmetros)
 │   │
 │   ├── models/
 │   │   ├── base.py                 # Contrato comum BinaryModel (fit, predict_score, diagnostics)
@@ -70,7 +70,7 @@ qml-model-selection/
 │   │   └── quantum/
 │   │       ├── circuits.py         # Feature maps (angle_ry, zz_iqp, Mottonen amplitude) e ansätze
 │   │       ├── kernels.py          # KernelPairEvaluator (FQK + PQK no mesmo worker, KTA/CKTA/erank)
-│   │       └── vqc.py              # VQC 2-passos (seleção T* em 85/15 -> refit 100%, grad norm/var)
+│   │       └── vqc.py              # VQC 2-passos (seleção T* em 85/15 -> refit 100% com cosine T_max=T*)
 │   │
 │   ├── runner/
 │   │   ├── jobs.py                 # KernelPairJob, VQCJob, ClassicalJob
@@ -91,13 +91,13 @@ qml-model-selection/
 │
 ├── tests/
 │   ├── test_seeding_determinism.py # Reprodutibilidade bit-a-bit de geradores, splits e inicializações
-│   ├── test_synthetic_families.py  # Distribuições F01..F12, P7 72,5/27,5 pós-ruído, escala isotrópica
-│   ├── test_no_data_leakage.py     # Auditoria em 2 níveis (CV externo e interno + meta-features)
+│   ├── test_synthetic_families.py  # Distribuições F01..F12, P7 72,5/27,5 pós-ruído, F05 s_sep pós-padronização
+│   ├── test_no_data_leakage.py     # Auditoria em 2 níveis (CV externo e interno + meta-features pré-PCA)
 │   ├── test_quantum_circuits.py    # Normalização, PSD, KTA/CKTA/erank, decomposição Mottonen e
 │   │                               # teste explícito de gradientes de vqc_std_amp_he em lightning.qubit+torch
-│   ├── test_vqc_smoke.py           # Convergência básica + paridade 2-passos (85/15 -> refit 100%)
+│   ├── test_vqc_smoke.py           # Convergência básica + paridade 2-passos (85/15 -> refit 100%, T_max=T*)
 │   ├── test_checkpoint_resume.py   # Unicidade com subsample_variant_id + init_seed, status failed e resume
-│   ├── test_meta_features.py       # Extratores A/B/C/D sem vazamento, sanitização e parâmetros PyMFE
+│   ├── test_meta_features.py       # Extratores A/B/C/D pré-PCA (preserva correlações em dados com PCA) e PyMFE
 │   └── test_meta_evaluation.py     # Integridade GroupKFold, Regret/NormRegret, desempate físico e ablações
 │
 ├── artifacts/                      # Saídas geradas (ignoradas pelo Git)
@@ -173,9 +173,9 @@ Uma linha por amostra do fold de teste externo:
 
 Agregação por `(dataset_id, subsample_variant_id, config_id)` (exigindo 100% de `status == "ok"`):
 - **Alvo principal v1 (Opção B):** `roc_auc_mean` ($\mu_{D,i}$).
-- **Diagnósticos de estabilidade decompostos:** `roc_auc_std_folds` ($\sigma_{\text{fold}}$), `roc_auc_std_seeds` ($\sigma_{\text{seed}}$ para VQCs; `NaN` para QKernels/Clássicos), `roc_auc_std_total` ($\sigma_{\text{total}}$).
-- Médias de `balanced_acc_test`, `f1_macro_test`, `fit_time_sec`, diagnósticos quânticos;
-- Colunas completas dos **descritores estruturais $\mathbf{c}_i$**, separando `encoding_*`, `ansatz_*`, `total_*` e decomposição de parâmetros (`n_ansatz_params`, `n_encoding_params`, `n_classical_readout_params`, `n_trainable_params_total`).
+- **Diagnósticos de estabilidade decompostos:** `roc_auc_std_folds` ($\sigma_{\text{fold}}$), `roc_auc_std_seeds` ($\sigma_{\text{seed}}$ para VQCs; `NaN` para QKernels/Clássicos), `roc_auc_std_total` ($\sigma_{\text{total}}$) e `seed_variance_share` (VQCs; `NaN` para determinísticos).
+- Metadados externos de redução dimensional (`n_features_raw`, `pca_var_explained`, `external_origin_type`), médias de `balanced_acc_test`, `f1_macro_test`, `fit_time_sec` e diagnósticos quânticos;
+- Colunas completas dos **descritores estruturais $\mathbf{c}_i$**, separando `encoding_entanglement_topology` vs. `ansatz_entanglement_topology`, `encoding_*` vs. `ansatz_*` vs. `total_*` e decomposição de parâmetros (`n_ansatz_params`, `n_encoding_params`, `n_classical_readout_params`, `n_trainable_params_total`).
 
 ---
 
@@ -223,9 +223,9 @@ uv run qml-msl run-meta --config configs/experiments/meta_learning_v1.yaml
 
 ---
 
-## 7. Ordem Incremental de Implementação (Após Congelamento `v1.0.0`)
+## 7. Ordem Incremental de Implementação (Especificação `v1.0.0` Congelada)
 
-1. **Gate 0 — Congelamento da Especificação (`v1.0.0`):** aprovar `v1.0-rc2` na auditoria final e inicializar `pyproject.toml` + `uv.lock`.
+1. **Gate 0 — Especificação Congelada (`v1.0.0`) & Ambiente:** inicializar `pyproject.toml` + `uv.lock` e estrutura base de `src/` e `tests/`.
 2. **Etapa 1 — Benchmark Sintético & Testes de Distribuição:** implementar `config.py`, `seeding.py`, `splits.py`, `F01..F12`, `P1..P7` e validar estatisticamente distribuições, `P7` (`72,5/27,5`), escala isotrópica e determinismo.
 3. **Etapa 2 — Pré-processamento & Extração de Meta-Features:** implementar `transforms.py` e extratores A/B/C/D com testes automatizados de *no-leakage* em 2 níveis.
 4. **Etapa 3 — Pipeline Vertical Mínimo (Pré-Piloto):** implementar **1 FQK, 1 PQK, 1 VQC (2-passos) e os 3 clássicos** com `KernelPairJob`, checkpoints completos, `predictions.parquet` e teste específico de gradientes em `vqc_std_amp_he`.

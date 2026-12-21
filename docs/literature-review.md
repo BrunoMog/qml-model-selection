@@ -1,7 +1,7 @@
 # Revisão Bibliográfica Estruturada — QML Model Selection Lab
 
 **Data das consultas:** 2026-12-20  
-**Versão:** `v1.0-rc2`  
+**Versão:** `v1.0.0`  
 **Finalidade:** Documentar de forma reproduzível e auditável as buscas realizadas, os identificadores efetivamente retornados pelas APIs, os critérios de inclusão/exclusão e o mapeamento direto entre a literatura (até dezembro de 2026) e as decisões metodológicas do projeto.
 
 ---
