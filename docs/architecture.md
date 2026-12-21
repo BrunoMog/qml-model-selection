@@ -1,107 +1,113 @@
 # Arquitetura de Software e Engenharia Experimental — QML Model Selection Lab
 
-**Versão:** `1.0-draft`  
+**Versão:** `1.1-draft` *(revisada após 1ª auditoria; sujeita à 2ª rodada de auditoria antes do congelamento `1.0`)*  
 **Pacote Python:** `qml_model_selection` (Python $\ge 3.11$, gerenciado via `uv` + `pyproject.toml`)
 
 ---
 
 ## 1. Princípios de Design
 
-1. **Separação estrita entre código, configuração e artefatos de experimento:** hiperparâmetros, catálogo de circuitos e definição do benchmark vivem em arquivos YAML versionados (`configs/`); nenhum experimento depende de estado oculto de notebook.
-2. **Idempotência e retomada por checkpoint (*resume-safe*):** cada unidade atômica de execução `(dataset_id, config_id, fold_id)` gera um registro determinístico com hash de configuração. Se uma rodada de 3 horas for interrompida ou migrada para o cluster da faculdade, o runner retoma exatamente de onde parou sem retrabalho nem duplicação.
-3. **Invariantes verificadas em código:** proteções contra *data leakage*, normalização inválida, matrizes de Gram não-PSD e cobertura fatorial incompleta não dependem de disciplina manual — são impostas por contratos de interface e validadas em `tests/`.
-4. **Extensibilidade modular:** adicionar um novo *feature map*, um novo *ansatz*, uma nova biblioteca de meta-features ou descritores v2 (*Expressibility*, *Meyer-Wallach*) exige apenas registrar uma nova classe/YAML, sem modificar o núcleo do pipeline.
-5. **Eficiência computacional para simulações exatas:** no backend de vetor de estados (`lightning.qubit` / `default.qubit`), os estados $|\psi(x)\rangle$ de um *feature map* são avaliados uma única vez por fold para construir simultaneamente as matrizes **FQK** (via produto interno matricial BLAS) e os vetores 1-RDM do **PQK**, reduzindo o tempo de simulação dos kernels em mais de uma ordem de grandeza com exatidão matemática.
+1. **Separação estrita entre código, configuração e artefatos:** hiperparâmetros, catálogo de circuitos e definição do benchmark vivem em arquivos YAML versionados (`configs/`) validados por Pydantic v2; nenhum experimento depende de estado oculto de notebook.
+2. **Idempotência e retomada por checkpoint com granularidade de semente:** toda unidade de checkpoint é identificada de forma única por `(experiment_id, dataset_id, config_id, fold_id, init_seed)` com `config_hash` cobrindo a configuração completa, a semente e `pipeline_version`. Interrupções ou migração entre o PC local e o cluster da faculdade retomam sem conflito nem sobrescrita.
+3. **Invariantes verificadas em código:** proteções contra *data leakage* em dois níveis (CV externo e interno), normalização de estados, matrizes de Gram PSD, contagem de portas pós-decomposição e cobertura 100% fatorial são validadas em `tests/`.
+4. **Compatibilidade entre compartilhamento de estados e paralelismo:** o escalonamento de Quantum Kernels é agrupado por `(dataset_id, feature_map, fold_id)` dentro de um único worker — permitindo computar os vetores de estado $|\psi(\mathbf{x})\rangle$ uma única vez para derivar **FQK** e **PQK** (respeitando o aninhamento interno do pré-processamento!) e gravar seus checkpoints como configurações independentes.
+5. **Dimensionamento empírico de recursos:** concorrência e memória não são fixadas por chute; o runner separa `--kernel-workers` e `--vqc-workers`, fixa `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1` e `MKL_NUM_THREADS=1`, e registra pico de RSS na Fase 0A para calibrar o paralelismo.
 
 ---
 
-## 2. Estrutura de Diretórios do Novo Repositório
+## 2. Estrutura de Diretórios do Repositório
 
 ```text
-qml-model-selection/ (este repositório após limpeza dos arquivos legados)
+qml-model-selection/
 ├── docs/
-│   ├── research-proposal.md        # Motivação, literatura, RQ, hipóteses H1-H5 e limites
-│   ├── experimental-protocol.md    # Definição matemática do benchmark, modelos e validação
-│   └── architecture.md             # Este documento: módulos, schemas, CLI e testes
+│   ├── research-proposal.md        # Motivação, RQ, hipóteses H1-H5, escopo e ameaças à validade
+│   ├── experimental-protocol.md    # Leis geradoras das 12 famílias, 12 reais, modelos e validação
+│   ├── architecture.md             # Este documento: módulos, schemas, paralelismo, CLI e testes
+│   └── literature-review.md        # Queries arXiv, datas, critérios de inclusão e síntese
 │
 ├── configs/
 │   ├── datasets/
-│   │   ├── synthetic_v1.yaml       # 12 famílias × 7 perfis (84 datasets) + seeds
-│   │   └── real_manifest.yaml      # 16 datasets reais (IDs OpenML, versões, licenças, SHA-256)
+│   │   ├── synthetic_v1.yaml       # 12 famílias × 7 perfis (84 datasets) + parâmetros calibrados
+│   │   └── real_manifest.yaml      # 12 datasets reais (IDs OpenML, versões, licenças, SHA-256)
 │   ├── models/
-│   │   ├── quantum_catalog_v1.yaml # 12 configurações quânticas (FQK, PQK, VQC std/reup)
+│   │   ├── quantum_catalog_v1.yaml # 12 configurações quânticas (3 FQK, 3 PQK, 3 VQC std, 3 reup)
 │   │   └── classical_v1.yaml       # 3 baselines clássicos (LogReg, RBF-SVM, RF)
 │   └── experiments/
-│       ├── pilot_v1.yaml           # Fase 0: 12 datasets (P1_base_d4), 1 seed VQC
-│       ├── full_synthetic_v1.yaml  # Fase 1: 84 datasets, 3 seeds VQC
-│       ├── external_real_v1.yaml   # Fase 2: 16 datasets reais, 3 seeds VQC
-│       └── meta_learning_v1.yaml   # Fase 3: ablações A/B/C/D, LOFO-CV e testes estatísticos
+│       ├── pilot_v1.yaml           # Fase 0A: 12 datasets (d=4 e d=8, P1/P2/P7), 3 seeds VQC
+│       ├── full_synthetic_v1.yaml  # Fase 1: 84 datasets, catálogo completo, 3 seeds VQC
+│       ├── external_real_v1.yaml   # Fase 2: 12 datasets reais + sensibilidade de subamostragem
+│       └── meta_learning_v1.yaml   # Fase 3: Sets A/B/C/D, ablações c_i, LOFO-CV e zero-shot real
 │
 ├── src/qml_model_selection/
 │   ├── __init__.py
-│   ├── config.py                   # Modelos Pydantic v2 para validação estrita de YAMLs
-│   ├── seeding.py                  # Derivação determinística de SeedSequence por chave
+│   ├── version.py                  # PIPELINE_VERSION incluída em todo config_hash
+│   ├── config.py                   # Schemas Pydantic v2 para validação estrita dos YAMLs
+│   ├── seeding.py                  # Derivação determinística de SeedSequence por chave canônica
 │   │
 │   ├── benchmark/
-│   │   ├── splits.py               # StratifiedKFold determinístico + contratos de fold
+│   │   ├── splits.py               # StratifiedKFold determinístico (externo 5x + interno 3x)
 │   │   ├── synthetic/
-│   │   │   ├── base.py             # Interface SyntheticFamily + rotação ortogonal + perfis
-│   │   │   └── families.py         # Implementação das 12 famílias geométricas F01..F12
+│   │   │   ├── base.py             # Interface SyntheticFamily, imersão ortogonal A*u e perfis P1..P7
+│   │   │   └── families.py         # Implementação inequívoca de F01..F12
 │   │   └── real/
-│   │       └── loader.py           # Ingestão OpenML/sklearn, verificação SHA-256 e cache
+│   │       └── loader.py           # Ingestão OpenML/sklearn, limpeza Pima/IDs, verificação SHA-256
 │   │
 │   ├── preprocessing/
-│   │   └── transforms.py           # Fit-on-train-only: StandardScaler, PCA condicional,
-│   │                               # tanh-angle scaling e amplitude norm-preserving
+│   │   └── transforms.py           # TransformPipeline fit-on-train-only (Imputer, ConstDrop,
+│   │                               # StandardScaler, PCA condicional, tanh-angle, norm-amplitude)
 │   │
 │   ├── features/
 │   │   ├── base.py                 # Interface MetaFeatureExtractor (agnóstica à biblioteca)
 │   │   ├── problexity_ext.py       # Set A: wrapper seguro de problexity (22 métricas)
-│   │   ├── stats_info_ext.py       # Set B: 10 descritores estatísticos/informacionais
-│   │   ├── pymfe_ext.py            # Set C/D: wrapper modular de grupos da PyMFE
-│   │   └── circuit_descriptors.py  # Descritores estruturais c_i (extensível para v2)
+│   │   ├── stats_info_ext.py       # Set B: 10 descritores matemáticos exatamente definidos
+│   │   ├── pymfe_ext.py            # Set C (intrínsecos) e Set D (landmarking explícito)
+│   │   └── circuit_descriptors.py  # Extração de c_i compilado em {RX,RY,RZ,H,CNOT} (separando
+│   │                               # encoding vs. ansatz; interface extensível para v2)
 │   │
 │   ├── models/
 │   │   ├── base.py                 # Contrato comum BinaryModel (fit, predict_score, diagnostics)
-│   │   ├── classical.py            # LogReg, RBF-SVM, RandomForest com CV interna
+│   │   ├── classical.py            # LogReg, RBF-SVM, RF com CV interno aninhado
 │   │   └── quantum/
-│   │       ├── circuits.py         # Feature maps (angle_ry, zz_iqp, amplitude) e ansätze
-│   │       ├── kernels.py          # FQK + PQK (statevector cacheado) + KTA/concentração/rank
-│   │       └── vqc.py              # VQC padrão e Data Re-uploading (Adam + early stopping)
+│   │       ├── circuits.py         # Feature maps (angle_ry, zz_iqp, Mottonen amplitude) e ansätze
+│   │       ├── kernels.py          # KernelPairEvaluator (FQK + PQK no mesmo worker, CV interno aninhado)
+│   │       └── vqc.py              # VQC padrão e Data Re-uploading (Adam, early stopping 85/15, grad norm)
 │   │
 │   ├── runner/
-│   │   ├── orchestrator.py         # Execução paralela (ProcessPoolExecutor), checkpoints e logs
-│   │   └── manifest.py             # Registro de ambiente (versões Python/PennyLane/CPU/git SHA)
+│   │   ├── jobs.py                 # Tipos de job: KernelPairJob, VQCJob, ClassicalJob
+│   │   ├── orchestrator.py         # ProcessPoolExecutor separado por tipo, RSS profiling, resume atômico
+│   │   └── manifest.py             # Registro de ambiente (Python/PennyLane/Torch/CPU/RAM/git SHA)
 │   │
 │   ├── meta_learning/
-│   │   ├── dataset_builder.py      # Construção da meta-tabela (m_D, c_i) -> (mu, sigma)
+│   │   ├── dataset_builder.py      # Constrói meta-tabela (m_D, c_i) -> mu (preservando sigma como diagnóstico)
 │   │   ├── baselines.py            # Oracle, Random, SingleBestSolver, MetaKNN
-│   │   ├── recommenders.py         # Ridge, RF, ExtraTrees, HistGBR + ablação Multi-Output
-│   │   └── evaluation.py           # Nested LOFO-CV, Zero-Shot Real, Regret, Kendall, Wilcoxon
+│   │   ├── recommenders.py         # Ridge, RF, ExtraTrees, HistGBR + ablações 0/1/2/3 de c_i
+│   │   └── evaluation.py           # Nested LOFO-CV (otimizando mean Regret), Zero-Shot Real,
+│   │                               # Bootstrap por família, Wilcoxon complementar e Pareto
 │   │
 │   ├── storage/
-│   │   └── io.py                   # Leitura/escrita atômica em Parquet/JSONL + consolidação
+│   │   └── io.py                   # Escrita atômica (tmp + os.replace) em JSON/Parquet + consolidação
 │   │
-│   └── cli.py                      # Interface de linha de comando (typer/argparse)
+│   └── cli.py                      # Interface CLI (typer)
 │
 ├── tests/
-│   ├── test_seeding_determinism.py # Reprodutibilidade bit-a-bit de geradores e splits
-│   ├── test_synthetic_families.py  # Formas, balanço, ruído de rótulo e ortogonalidade
-│   ├── test_no_data_leakage.py     # Auditoria: alterar X_test/y_test não muda fit nem m_D
-│   ├── test_quantum_circuits.py    # Normalização de estados, PSD de FQK/PQK, contagem de portas
+│   ├── test_seeding_determinism.py # Reprodutibilidade bit-a-bit de geradores, splits e inicializações
+│   ├── test_synthetic_families.py  # Verificação estatística das distribuições F01..F12 e perfis P1..P7
+│   ├── test_no_data_leakage.py     # Auditoria em 2 níveis (CV externo e interno + meta-features)
+│   ├── test_quantum_circuits.py    # Normalização, PSD de FQK/PQK, decomposição Mottonen e contagem de portas
 │   ├── test_vqc_smoke.py           # Convergência básica em problema linear simples (AUC > 0.90)
-│   ├── test_meta_features.py       # Extratores A/B/C sem vazamento e sanitização de NaN
-│   └── test_meta_evaluation.py     # Integridade de GroupKFold (0 famílias vazando), Regret/Wilcoxon
+│   ├── test_checkpoint_resume.py   # Unicidade da chave com init_seed e retomada idempotente
+│   ├── test_meta_features.py       # Extratores A/B/C/D sem vazamento e sanitização de NaN
+│   └── test_meta_evaluation.py     # Integridade de GroupKFold (0 famílias vazando), Regret e ablações
 │
-├── artifacts/                      # Saídas geradas (ignoradas pelo Git, exceto resumos finais)
-│   ├── datasets_cache/             # Datasets brutos/gerados + hashes
+├── artifacts/                      # Saídas geradas (ignoradas pelo Git)
+│   ├── datasets_cache/
 │   ├── runs/<experiment_id>/
-│   │   ├── manifest.json           # Versões, git commit, configs exatas, hardware
-│   │   ├── checkpoints/            # Resultados atômicos por (dataset_id, config_id, fold_id)
-│   │   ├── fold_results.parquet    # Tabela consolidada por fold e seed
-│   │   ├── summary_results.parquet # Tabela agregada (mu, sigma, diagnósticos, recursos)
-│   │   └── meta_features.parquet   # Meta-features por dataset e conjunto (A/B/C/D)
-│   └── reports/<experiment_id>/    # Figuras, tabelas LaTeX/Markdown e veredito H1-H5
+│   │   ├── manifest.json
+│   │   ├── checkpoints/            # <dataset_id>__<config_id>__f<fold>__s<seed>.json
+│   │   ├── fold_results.parquet
+│   │   ├── summary_results.parquet
+│   │   └── meta_features.parquet
+│   └── reports/<experiment_id>/
 │
 ├── pyproject.toml
 ├── .gitignore
@@ -110,23 +116,38 @@ qml-model-selection/ (este repositório após limpeza dos arquivos legados)
 
 ---
 
-## 3. Contratos de Dados (Schemas Principais)
+## 3. Unidade de Execução, Checkpoints e Contratos de Dados
 
-### 3.1. Resultado Atômico de Avaliação (`fold_results.parquet`)
+### 3.1. Chave Única de Checkpoint vs. Unidade de Despacho (*Dispatch*)
 
-Cada linha representa uma execução `(dataset_id, config_id, fold_id, init_seed)`:
+Distinguimos explicitamente a **unidade de armazenamento (checkpoint)** da **unidade de agendamento (job no worker)**:
+
+- **Chave única de checkpoint (armazenamento):**
+  ```text
+  (experiment_id, dataset_id, config_id, fold_id, init_seed)
+  ```
+  - Para QKernels e modelos clássicos: `init_seed = 0`.
+  - Para VQCs: `init_seed` $\in \{0, 1, 2\}$.
+  - `config_hash` = SHA-256 de `(PIPELINE_VERSION, dataset_spec, config_spec, fold_id, init_seed)`.
+  - Nome do arquivo atômico: `<dataset_id>__<config_id>__f<fold_id>__s<init_seed>.json`, gravado via escrita em `.tmp` + `os.replace()`.
+- **Unidade de despacho no worker (paralelismo):**
+  - **`KernelPairJob(dataset_id, feature_map, fold_id)`:** executa em **um único worker** que calcula os statevectors (nos 3 folds internos com pré-processamento aninhado e no fold externo), avalia **FQK** e **PQK** compartilhando os estados em memória e grava **dois arquivos de checkpoint independentes** (`fqk_<fm>` e `pqk_<fm>`). Se um dos dois já existir com `config_hash` válido, apenas o faltante é avaliado.
+  - **`VQCJob(dataset_id, config_id, fold_id, init_seed)`:** um treinamento independente por semente de inicialização.
+  - **`ClassicalJob(dataset_id, config_id, fold_id)`:** avaliação com 3-fold CV interno aninhado.
+
+### 3.2. Schema Consolidado de Execução (`fold_results.parquet`)
 
 | Coluna | Tipo | Descrição |
 |---|---|---|
-| `experiment_id` | `str` | Identificador da rodada (ex.: `full_synthetic_v1`) |
+| `experiment_id` | `str` | Identificador da rodada (ex.: `pilot_v1`, `full_synthetic_v1`) |
 | `dataset_id` | `str` | ID único (ex.: `F07_checkerboard_periodic__P1_base_d4`) |
 | `dataset_source` | `str` | `synthetic` ou `real` |
-| `family_id` | `str` | `F01..F12` nos sintéticos; `dataset_id` nos reais (chave de grupo no CV!) |
+| `family_id` | `str` | `F01..F12` nos sintéticos; `dataset_id` nos reais (chave de grupo no CV) |
 | `profile_id` | `str` | `P1_base_d4..P7_hard_d8` ou `real` |
 | `n_features_target` | `int` | $4$ ou $8$ |
 | `config_id` | `str` | Uma das 12 configs quânticas ou 3 clássicas |
 | `fold_id` | `int` | `0..4` |
-| `init_seed` | `int` | `0..2` para VQCs; `0` para QKernels/Clássicos determinísticos |
+| `init_seed` | `int` | `0..2` (VQCs) ou `0` (QKernels/Clássicos) |
 | `roc_auc_test` | `float` | **Métrica primária** no fold de teste |
 | `roc_auc_train` | `float` | Diagnóstico de overfitting |
 | `balanced_acc_test` | `float` | Métrica secundária |
@@ -134,48 +155,54 @@ Cada linha representa uma execução `(dataset_id, config_id, fold_id, init_seed
 | `best_inner_params_json` | `str` | Hiperparâmetros escolhidos no CV interno ($C$, $\gamma$, etc.) |
 | `fit_time_sec` | `float` | Tempo de treino/construção de kernel |
 | `eval_time_sec` | `float` | Tempo de inferência no teste |
-| `diagnostics_json` | `str` | KTA, `kernel_offdiag_var`, `kernel_eff_rank`, `vqc_epochs_run`, `pca_var_explained` |
-| `config_hash` | `str` | SHA-256 da configuração exata do modelo + dataset + fold |
+| `peak_rss_mb` | `float` | Pico de memória residente do worker (profiling de infraestrutura) |
+| `diagnostics_json` | `str` | KTA, `kernel_offdiag_mean/var`, `kernel_eff_rank`, `vqc_epochs_run`, `vqc_init_grad_norm/var`, `pca_var_explained` |
+| `pipeline_version` | `str` | Versão semântica do pipeline |
+| `config_hash` | `str` | SHA-256 da configuração exata + `init_seed` + `pipeline_version` |
 
-### 3.2. Tabela Agregada para Meta-Learning (`summary_results.parquet`)
+### 3.3. Tabela Agregada para Meta-Learning (`summary_results.parquet`)
 
 Agregação por `(dataset_id, config_id)`:
-- `roc_auc_mean` ($\mu_{D,i}$), `roc_auc_std_folds` ($\sigma_{\text{folds}}$), `roc_auc_std_seeds` ($\sigma_{\text{seeds}}$ para VQCs), `roc_auc_std_total` ($\sigma_{D,i}$);
+- **Alvo principal v1 (Opção B):** `roc_auc_mean` ($\mu_{D,i}$).
+- **Diagnósticos de estabilidade (e alvo opcional da Opção A):** `roc_auc_std_folds`, `roc_auc_std_seeds`, `roc_auc_std_total` ($\sigma_{D,i}$).
 - Médias de `balanced_acc_test`, `f1_macro_test`, `fit_time_sec`, diagnósticos quânticos;
-- Colunas completas dos **descritores estruturais $\mathbf{c}_i$** (`paradigm`, `encoding_family`, `entanglement_topology`, `n_qubits`, `circuit_depth`, `n_1q_gates`, `n_2q_gates`, `n_trainable_params`, etc.).
+- Colunas completas dos **descritores estruturais $\mathbf{c}_i$**, separando `encoding_*` vs. `ansatz_*` vs. `total_*`.
 
-### 3.3. Tabela de Meta-Features (`meta_features.parquet`)
+### 3.4. Tabela de Meta-Features (`meta_features.parquet`)
 
-Uma linha por `(dataset_id, feature_set, fold_id)` (além da visão agregada média/desvio por `dataset_id` sobre os 5 folds de treino):
-- Garante rastreabilidade total de estabilidade amostral de cada métrica entre folds e permite auditar taxas de `NaN` ou valores constantes antes do meta-treinamento.
-
----
-
-## 4. Estratégia de Paralelismo e Performance (24 Núcleos CPU)
-
-- **Evitar oversubscription de threads:** ao lançar `N_workers` processos via `ProcessPoolExecutor` (ex.: `workers = 16` ou `20` nos 24 núcleos, preservando folga de RAM nos 15 GiB), o runner fixa explicitamente `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1` dentro de cada worker. Sem isso, BLAS/PennyLane geram contenção severa de threads e perdem 3–5× de velocidade.
-- **Backend PennyLane:** preferência por `lightning.qubit` (C++ vetorizado) com *adjoint differentiation* para VQCs (muito mais rápido que `parameter-shift` em simulação exata!) e fallback automático validado para `default.qubit` se necessário.
-- **Compartilhamento de estados entre FQK e PQK:** para um mesmo `(dataset_id, fold_id, feature_map)`, o worker calcula a matriz de vetores de estado $\Psi_{\text{train}} \in \mathbb{C}^{N_{\text{tr}} \times 2^{n_q}}$ e $\Psi_{\text{test}} \in \mathbb{C}^{N_{\text{te}} \times 2^{n_q}}$ **uma única vez**, derivando tanto $K_{\text{FQK}}$ quanto $\mathbf{v}(x)$ do PQK na mesma passagem.
-- **Escrita atômica:** cada tarefa concluída salva seu JSON/Parquet em arquivo temporário + `os.replace()` em `checkpoints/`, garantindo que nenhum arquivo fique corrompido em caso de queda de energia ou interrupção manual.
+Uma linha por `(dataset_id, feature_set, fold_id)` (e tabela agregada média/desvio por `(dataset_id, feature_set)` sobre os 5 folds de treino), além de relatório de auditoria de taxas de `NaN`, atributos constantes e matriz de redundância entre Set A (`problexity`) e Set C (`PyMFE`).
 
 ---
 
-## 5. Fluxo de CLI e Ciclo de Vida de um Experimento
+## 4. Paralelismo, Backends e Profiling Empírico
+
+- **Isolamento de threads por processo:** todos os workers definem no bootstrap `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, `TORCH_NUM_THREADS=1` para eliminar *oversubscription*.
+- **Concorrência parametrizada e medida empiricamente:**
+  - A CLI expõe `--kernel-workers` e `--vqc-workers` separadamente (padrão conservador inicial: `4` para VQCs e `8` para Kernels na Fase 0A).
+  - Na Fase 0A, mede-se `peak_rss_mb` por worker em $d=4$ e $d=8$ (máquina local: 24 núcleos / 15 GiB RAM) para definir o limite seguro sem *swapping* antes da Fase 1.
+- **Backend PennyLane:** preferência por `lightning.qubit` (C++ vetorizado com diferenciação *adjoint* integrada a `torch` CPU nos VQCs) com *fallback* validado em `default.qubit` caso algum gate exija decomposição específica.
+
+---
+
+## 5. Interface CLI
 
 ```bash
-# 1. Gerar/baixar datasets e validar manifestos + hashes
+# 1. Preparar datasets sintéticos e/ou reais (com verificação de manifestos e SHA-256)
 uv run qml-msl prepare-datasets --config configs/experiments/pilot_v1.yaml
 
-# 2. Extrair meta-features (Sets A, B, C, D) estritamente sobre folds de treino
+# 2. Extrair meta-features (Sets A, B, C, D) sobre os folds de treino
 uv run qml-msl extract-features --config configs/experiments/pilot_v1.yaml
 
-# 3. Executar benchmark de modelos (com paralelismo e resume automático)
-uv run qml-msl run-benchmark --config configs/experiments/pilot_v1.yaml --workers 16
+# 3. Executar benchmark com workers separados por perfil e retomada automática
+uv run qml-msl run-benchmark \
+  --config configs/experiments/pilot_v1.yaml \
+  --kernel-workers 8 \
+  --vqc-workers 4
 
-# 4. Auditar integridade (100% fatorial, zero NaNs, invariantes)
+# 4. Auditar integridade (100% fatorial, zero NaNs, tempos e pico RSS)
 uv run qml-msl audit-run --run-dir artifacts/runs/pilot_v1
 
-# 5. Treinar e avaliar meta-modelos (LOFO-CV, ablações, zero-shot real, testes estatísticos)
+# 5. Treinar e avaliar meta-modelos (LOFO-CV, ablações A/B/C/D e c_i, zero-shot real)
 uv run qml-msl run-meta --config configs/experiments/meta_learning_v1.yaml
 ```
 
@@ -183,18 +210,18 @@ uv run qml-msl run-meta --config configs/experiments/meta_learning_v1.yaml
 
 ## 6. Dependências Principais (`pyproject.toml`)
 
-- **Núcleo numérico & ML:** `numpy`, `scipy`, `pandas`, `pyarrow` (Parquet), `scikit-learn`
-- **Computação Quântica:** `pennylane`, `pennylane-lightning` (com diferenciação adjoint via `torch` ou `autograd`/`jax` — **decisão recomendada: `pennylane` + `torch` (CPU)** ou `jax` para Adam vetorizado e rápido; `torch` CPU tem ótima integração com `qml.qnn` / `lightning.qubit` adjoint e zero surpresas de instalação em Linux)
+- **Núcleo numérico & ML:** `numpy`, `scipy`, `pandas`, `pyarrow`, `scikit-learn`
+- **Computação Quântica:** `pennylane`, `pennylane-lightning`, `torch` (CPU — para Adam vetorizado e diferenciação *adjoint* em `lightning.qubit`)
 - **Meta-Features:** `problexity`, `pymfe` (isoladas atrás de adaptadores em `src/qml_model_selection/features/`)
-- **Configuração, CLI & Qualidade:** `pydantic>=2`, `pyyaml`, `typer`, `rich`, `matplotlib`, `seaborn`, `pytest`, `ruff`
+- **Configuração, CLI, Profiling & Qualidade:** `pydantic>=2`, `pyyaml`, `typer`, `rich`, `psutil`, `matplotlib`, `seaborn`, `pytest`, `ruff`
 
 ---
 
-## 7. Plano de Transição do Repositório e Próximas Fases de Implementação
+## 7. Ordem Incremental de Implementação (Após Aprovação da Especificação `v1.0`)
 
-Assim que esta especificação (os 3 documentos em `docs/`) for revisada e aprovada:
-
-1. **Higienização do repositório:** remover os diretórios legados da IC antiga (`datasets/`, `meta_dados/`, `requirements/`, `training_models/`), mantendo `notes.txt` e `relatorio_final_pibic_assinado_assinado.pdf` apenas no `.gitignore` (ou removidos conforme sua preferência), e inicializar `pyproject.toml` com `uv`.
-2. **Sprint 1 — Benchmark & Pré-processamento:** implementar `config.py`, `seeding.py`, as 12 famílias sintéticas, o loader de datasets reais com manifesto SHA-256, `splits.py`, `transforms.py` e os testes de determinismo e ausência de vazamento.
-3. **Sprint 2 — Modelos Quânticos, Clássicos e Descritores:** implementar os 6 Quantum Kernels (com cache de statevector + diagnósticos), os 6 VQCs (com adjoint diff + early stopping), os 3 baselines clássicos, os extratores de meta-features (A/B/C/D) e os descritores de circuito $\mathbf{c}_i$, todos cobertos por testes unitários.
-4. **Sprint 3 — Runner Paralelo + Experimento Piloto (Fase 0):** executar o piloto de 12 datasets, auditar calibração de dificuldade, tempos de execução, convergência dos VQCs e estabilidade das meta-features antes de disparar o benchmark completo (Fases 1–3).
+1. **Gate 0 — Fechamento da Especificação (`v1.0`):** aprovar após 2ª auditoria os documentos em `docs/` e inicializar `pyproject.toml` + `uv`.
+2. **Etapa 1 — Benchmark Sintético & Testes de Distribuição:** implementar `config.py`, `seeding.py`, `splits.py`, `F01..F12`, `P1..P7` e validar estatisticamente as distribuições, margens e determinismo.
+3. **Etapa 2 — Pré-processamento & Extração de Meta-Features:** implementar `transforms.py` e os extratores A/B/C/D com testes automatizados de *no-leakage* e sanitização de `NaN`/redundância.
+4. **Etapa 3 — Pipeline Vertical Mínimo (Pré-Piloto):** implementar **1 FQK, 1 PQK, 1 VQC e os 3 clássicos** com `KernelPairJob`, checkpoints com `init_seed` e testes de PSD/decomposição/convergência.
+5. **Etapa 4 — Fase 0A (Piloto $d=4$ e $d=8$ com 3 seeds):** medir tempo real, memória RSS, convergência, norma inicial de gradientes e calibração das 4 famílias piloto; decidir execução local vs. cluster da faculdade.
+6. **Etapa 5 — Expansão Completa e Execução das Fases 1–3:** completar o catálogo das 12 configurações quânticas, ingerir e travar o manifesto SHA-256 dos 12 datasets reais, executar Fases 1–3 e gerar o relatório científico final.
