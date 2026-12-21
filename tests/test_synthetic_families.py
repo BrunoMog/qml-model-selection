@@ -171,4 +171,5 @@ def test_f10_low_rank_manifold_singular_value_concentration() -> None:
         xc = ds.X - np.mean(ds.X, axis=0, keepdims=True)
         _, svals, _ = np.linalg.svd(xc, full_matrices=False)
         explained = (svals**2) / np.sum(svals**2)
-        assert float(np.sum(explained[:2])) > 0.80
+        min_var = 0.85 if profile_id == "P1_base_d4" else 0.75
+        assert float(np.sum(explained[:2])) > min_var

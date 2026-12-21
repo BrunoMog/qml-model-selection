@@ -1,0 +1,33 @@
+experiment_id: "pilot_v1"
+spec_version: "v1.0.0"
+dataset_source: "synthetic"
+datasets_dir: "artifacts/datasets_cache/synthetic_v1"
+synthetic_config_path: "configs/datasets/synthetic_v1.yaml"
+quantum_catalog_path: "configs/models/quantum_catalog_v1.yaml"
+classical_catalog_path: "configs/models/classical_v1.yaml"
+family_ids:
+  - "F01"
+  - "F04"
+  - "F07"
+  - "F08"
+profile_ids:
+  - "P1_base_d4"
+  - "P2_base_d8"
+  - "P3_feat_noise_d4"
+  - "P7_hard_d8"
+quantum_config_ids:
+  - "fqk_zz_iqp"
+  - "pqk_zz_iqp"
+  - "fqk_amplitude"
+  - "pqk_amplitude"
+  - "vqc_reup_ry_strong"
+  - "vqc_std_amp_he"
+classical_config_ids:
+  - "classical_logreg"
+  - "classical_rbf_svm"
+  - "classical_rf"
+vqc_init_seeds:
+  - 0
+  - 1
+  - 2
+output_dir: "artifacts/runs/pilot_v1"

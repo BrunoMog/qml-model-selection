@@ -186,3 +186,36 @@ def load_classical_catalog(path: Path | str) -> ClassicalCatalogConfig:
     with Path(path).open("r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh)
     return ClassicalCatalogConfig.model_validate(raw)
+
+
+class ExperimentConfig(BaseModel):
+    """Configuration for a benchmark execution (pilot, full synthetic, or external real)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    experiment_id: str
+    spec_version: str
+    dataset_source: Literal["synthetic", "real"] = "synthetic"
+    datasets_dir: str
+    synthetic_config_path: str | None = "configs/datasets/synthetic_v1.yaml"
+    quantum_catalog_path: str = "configs/models/quantum_catalog_v1.yaml"
+    classical_catalog_path: str = "configs/models/classical_v1.yaml"
+    family_ids: list[str] | None = None
+    profile_ids: list[str] | None = None
+    quantum_config_ids: list[str] | None = None
+    classical_config_ids: list[str] | None = None
+    vqc_init_seeds: list[int] = Field(default_factory=lambda: [0, 1, 2], min_length=1)
+    output_dir: str
+
+    @model_validator(mode="after")
+    def _validate_unique_seeds(self) -> ExperimentConfig:
+        if len(self.vqc_init_seeds) != len(set(self.vqc_init_seeds)):
+            raise ValueError("Duplicate seeds in vqc_init_seeds.")
+        return self
+
+
+def load_experiment_config(path: Path | str) -> ExperimentConfig:
+    """Load and validate an experiment YAML configuration."""
+    with Path(path).open("r", encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh)
+    return ExperimentConfig.model_validate(raw)

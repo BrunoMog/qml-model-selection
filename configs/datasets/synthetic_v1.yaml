@@ -11,19 +11,19 @@ families:
     noise_levels: { low: 0.80, med: 1.05, high: 1.50 }
   - family_id: "F02"
     name: "multimodal_blobs"
-    noise_levels: { low: 0.65, med: 0.95, high: 1.35 }
+    noise_levels: { low: 1.65, med: 2.05, high: 2.75 }
   - family_id: "F03"
     name: "moons_embedded"
-    noise_levels: { low: 0.15, med: 0.28, high: 0.45 }
+    noise_levels: { low: 0.38, med: 0.52, high: 0.75 }
   - family_id: "F04"
     name: "concentric_shells"
-    noise_levels: { low: 0.16, med: 0.28, high: 0.45 }
+    noise_levels: { low: 0.40, med: 0.52, high: 0.72 }
   - family_id: "F05"
     name: "intertwined_spirals"
     noise_levels: { low: 0.12, med: 0.22, high: 0.36 }
   - family_id: "F06"
     name: "generalized_xor"
-    noise_levels: { low: 0.18, med: 0.32, high: 0.52 }
+    noise_levels: { low: 0.50, med: 0.62, high: 0.88 }
   - family_id: "F07"
     name: "checkerboard_periodic"
     noise_levels: { low: 0.10, med: 0.20, high: 0.34 }
@@ -35,7 +35,7 @@ families:
     noise_levels: { low: 0.14, med: 0.26, high: 0.44 }
   - family_id: "F10"
     name: "low_rank_manifold"
-    noise_levels: { low: 0.14, med: 0.26, high: 0.42 }
+    noise_levels: { low: 0.32, med: 0.45, high: 0.65 }
   - family_id: "F11"
     name: "anisotropic_gaussians"
     noise_levels: { low: 0.15, med: 0.30, high: 0.50 }

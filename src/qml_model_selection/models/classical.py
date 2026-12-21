@@ -43,7 +43,7 @@ def _param_grid(model_type: str) -> list[dict[str, Any]]:
 def _build_estimator(model_type: str, params: dict[str, Any], seed: int) -> Any:
     if model_type == "logreg":
         return LogisticRegression(
-            C=float(params["C"]),
+            alpha=1.0 / float(params["C"]),
             class_weight="balanced",
             max_iter=1000,
             random_state=seed,
