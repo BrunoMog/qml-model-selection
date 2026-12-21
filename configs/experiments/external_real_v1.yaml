@@ -1,0 +1,17 @@
+experiment_id: "external_real_v1"
+spec_version: "v1.0.0"
+dataset_source: "real"
+datasets_dir: "artifacts/datasets_cache/real_v1"
+synthetic_config_path: null
+real_config_path: "configs/datasets/real_manifest.yaml"
+quantum_catalog_path: "configs/models/quantum_catalog_v1.yaml"
+classical_catalog_path: "configs/models/classical_v1.yaml"
+dataset_ids: null
+subsample_variant_ids: null
+quantum_config_ids: null
+classical_config_ids: null
+vqc_init_seeds:
+  - 0
+  - 1
+  - 2
+output_dir: "artifacts/runs/external_real_v1"

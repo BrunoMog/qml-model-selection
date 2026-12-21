@@ -256,8 +256,8 @@ def test_audit_rejects_missing_extra_duplicate_keys_and_incomplete_summary(tmp_p
     assert r_inc["integrity"]["summary_complete_ok"] is False
 
 
-def test_cli_run_benchmark_rejects_unknown_ids_and_real_source(tmp_path: Path) -> None:
-    """Negative test (P1-3c + P2-4): CLI rejects unknown IDs and unsupported real source."""
+def test_cli_run_benchmark_rejects_unknown_ids_and_invalid_real_configs(tmp_path: Path) -> None:
+    """Negative test (P1-3c + P2-4): CLI rejects unknown IDs and invalid real configs."""
     ds_dir = tmp_path / "ds"
     ds_dir.mkdir()
     atomic_write_json(
@@ -279,7 +279,31 @@ def test_cli_run_benchmark_rejects_unknown_ids_and_real_source(tmp_path: Path) -
     )
     atomic_write_json({}, ds_dir / "splits_manifest.json")
 
-    def _run_cfg(overrides: dict):
+    real_dir = tmp_path / "real_ds"
+    real_dir.mkdir()
+    atomic_write_json(
+        {
+            "master_seed": 20261220,
+            "datasets": {
+                "wine_class1_vs_rest__full": {
+                    "dataset_id": "wine_class1_vs_rest",
+                    "subsample_variant_id": "full",
+                    "dataset_source": "real",
+                    "family_id": "wine_class1_vs_rest",
+                    "profile_id": "real",
+                    "external_origin_type": "observational",
+                    "n_features_raw": 13,
+                    "n_features_target": 8,
+                    "dataset_sha256": "b" * 64,
+                    "path": "datasets/wine_class1_vs_rest__full.npz",
+                }
+            },
+        },
+        real_dir / "real_prepared_manifest.json",
+    )
+    atomic_write_json({}, real_dir / "splits_manifest.json")
+
+    def _run_cfg(overrides: dict, *, idx: int):
         cfg_dict = {
             "experiment_id": "neg_cli",
             "spec_version": "v1.0.0",
@@ -293,23 +317,62 @@ def test_cli_run_benchmark_rejects_unknown_ids_and_real_source(tmp_path: Path) -
             "quantum_config_ids": ["fqk_zz_iqp"],
             "classical_config_ids": ["classical_logreg"],
             "vqc_init_seeds": [0],
-            "output_dir": str(tmp_path / "out"),
+            "output_dir": str(tmp_path / f"out_{idx}"),
         }
         cfg_dict.update(overrides)
-        cfg_path = tmp_path / f"cfg_{abs(hash(str(overrides)))}.yaml"
+        cfg_path = tmp_path / f"cfg_{idx}.yaml"
         cfg_path.write_text(yaml.safe_dump(cfg_dict), encoding="utf-8")
         return runner.invoke(
             app, ["run-benchmark", "--config", str(cfg_path), "--allow-dirty"]
         )
 
-    res_real = _run_cfg({"dataset_source": "real"})
-    assert res_real.exit_code != 0
-    assert "not yet supported" in res_real.output
+    def _flat(text: str) -> str:
+        return " ".join(text.replace("│", " ").split())
 
-    res_bad_q = _run_cfg({"quantum_config_ids": ["fqk_nonexistent"]})
+    # Real source without real_prepared_manifest.json fails clearly.
+    res_real_missing = _run_cfg({"dataset_source": "real"}, idx=0)
+    assert res_real_missing.exit_code != 0
+    assert "prepare-real" in _flat(res_real_missing.output)
+
+    # Disallowed synthetic filters on real source.
+    res_real_fam = _run_cfg(
+        {"dataset_source": "real", "datasets_dir": str(real_dir)},
+        idx=1,
+    )
+    assert res_real_fam.exit_code != 0
+    assert "not allowed for dataset_source='real'" in _flat(res_real_fam.output)
+
+    # Unknown dataset_ids and subsample_variant_ids on real source.
+    res_real_bad_ds = _run_cfg(
+        {
+            "dataset_source": "real",
+            "datasets_dir": str(real_dir),
+            "family_ids": None,
+            "profile_ids": None,
+            "dataset_ids": ["unknown_ds"],
+        },
+        idx=2,
+    )
+    assert res_real_bad_ds.exit_code != 0
+    assert "Unknown dataset_ids" in _flat(res_real_bad_ds.output)
+
+    res_real_bad_var = _run_cfg(
+        {
+            "dataset_source": "real",
+            "datasets_dir": str(real_dir),
+            "family_ids": None,
+            "profile_ids": None,
+            "subsample_variant_ids": ["sens_99"],
+        },
+        idx=3,
+    )
+    assert res_real_bad_var.exit_code != 0
+    assert "Unknown subsample_variant_ids" in _flat(res_real_bad_var.output)
+
+    res_bad_q = _run_cfg({"quantum_config_ids": ["fqk_nonexistent"]}, idx=4)
     assert res_bad_q.exit_code != 0
-    assert "Unknown quantum_config_ids" in res_bad_q.output
+    assert "Unknown quantum_config_ids" in _flat(res_bad_q.output)
 
-    res_bad_f = _run_cfg({"family_ids": ["F99"]})
+    res_bad_f = _run_cfg({"family_ids": ["F99"]}, idx=5)
     assert res_bad_f.exit_code != 0
-    assert "Unknown family_ids" in res_bad_f.output
+    assert "Unknown family_ids" in _flat(res_bad_f.output)

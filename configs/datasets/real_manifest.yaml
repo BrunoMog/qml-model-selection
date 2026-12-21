@@ -1,0 +1,199 @@
+spec_version: "v1.0.0"
+master_seed: 20261220
+subsample_n: 300
+n_outer_folds: 5
+n_inner_folds: 3
+
+datasets:
+  - dataset_id: "banknote_authentication"
+    source: "openml"
+    source_id: 1462
+    version: "1"
+    license: "Public (UCI / OpenML)"
+    external_origin_type: "observational"
+    domain: "finance_image"
+    n_samples_raw: 1372
+    n_features_raw: 4
+    n_features_target: 4
+    positive_label: "2"
+    zero_to_nan_cols: []
+    subsample_variants: ["primary"]
+    raw_sha256: "593a7f8b7253d22440c952dcff2eb30c72e5e83e29eb83ab331f0379868d16d5"
+    notes: "Native d=4 wavelet features; stratified N=300 primary subsample."
+
+  - dataset_id: "blood_transfusion"
+    source: "openml"
+    source_id: 1464
+    version: "1"
+    license: "Public (UCI / OpenML)"
+    external_origin_type: "observational"
+    domain: "medicine"
+    n_samples_raw: 748
+    n_features_raw: 4
+    n_features_target: 4
+    positive_label: "2"
+    zero_to_nan_cols: []
+    subsample_variants: ["primary"]
+    raw_sha256: "851d6ec7aa3d3990cfae55401eebd827746b95751a9fd737bbc8704cd475c9c8"
+    notes: "Native d=4 RFMTC features; stratified N=300 primary subsample."
+
+  - dataset_id: "vertebral_column_2c"
+    source: "openml"
+    source_id: 1524
+    version: "2"
+    license: "Public (UCI / OpenML)"
+    external_origin_type: "observational"
+    domain: "biomechanics"
+    n_samples_raw: 310
+    n_features_raw: 6
+    n_features_target: 4
+    positive_label: "1"
+    zero_to_nan_cols: []
+    subsample_variants: ["primary"]
+    raw_sha256: "9728e4610aeac4b423061131e6db65720b3912cff27fbb9ecdf9329e151c48bd"
+    notes: "2-class version (Normal vs Abnormal); 1 row per patient; PCA 6->4 inside fold."
+
+  - dataset_id: "raisin"
+    source: "uci"
+    source_id: "850"
+    version: "1"
+    license: "CC BY 4.0 (UCI)"
+    external_origin_type: "observational"
+    domain: "agriculture"
+    n_samples_raw: 900
+    n_features_raw: 7
+    n_features_target: 4
+    positive_label: "Kecimen"
+    zero_to_nan_cols: []
+    subsample_variants: ["primary"]
+    url: "https://archive.ics.uci.edu/static/public/850/data.csv"
+    raw_sha256: "d75f21a2281dbbef678108f3c346223d932e3a18dfefe2e041cd3b292ff9ebbb"
+    notes: "Kecimen vs Besni morphological grain features; PCA 7->4 inside fold."
+
+  - dataset_id: "pima_indians_diabetes"
+    source: "openml"
+    source_id: 37
+    version: "1"
+    license: "Public (NIDDK / OpenML)"
+    external_origin_type: "observational"
+    domain: "medicine"
+    n_samples_raw: 768
+    n_features_raw: 8
+    n_features_target: 8
+    positive_label: "tested_positive"
+    zero_to_nan_cols: ["plas", "pres", "skin", "insu", "mass"]
+    subsample_variants: ["primary"]
+    raw_sha256: "ff88dad7d5408b825edd6c4bf02be7138be2945f1eb41c46fbc3449aadd3a53d"
+    notes: "Impossible zeros in plas, pres, skin, insu, mass converted to NaN before per-fold median imputation."
+
+  - dataset_id: "htru2_pulsar"
+    source: "openml"
+    source_id: 45558
+    version: "2"
+    license: "Public (OpenML v2 / UCI HTRU2)"
+    external_origin_type: "observational"
+    domain: "astrophysics"
+    n_samples_raw: 17898
+    n_features_raw: 8
+    n_features_target: 8
+    positive_label: "1"
+    zero_to_nan_cols: []
+    subsample_variants: ["primary", "sens_1", "sens_2"]
+    raw_sha256: "1efafc89236018fc8a969f571e94eb93d3b053eef4fb25769ff8d50b55f62f6c"
+    notes: "Native d=8 imbalanced (~9% positives); includes sens_1/sens_2 subsampling diagnostics."
+
+  - dataset_id: "magic_gamma_telescope"
+    source: "openml"
+    source_id: 1120
+    version: "1"
+    license: "Public (UCI / OpenML)"
+    external_origin_type: "monte_carlo_sim"
+    domain: "particle_physics"
+    n_samples_raw: 19020
+    n_features_raw: 10
+    n_features_target: 8
+    positive_label: "g"
+    zero_to_nan_cols: []
+    subsample_variants: ["primary", "sens_1", "sens_2"]
+    raw_sha256: "23084ed94df2867d2fd15df27b5ecfc9cbed0d99a692e71df8f255793a6afbf0"
+    notes: "External Monte Carlo physics simulation (excluded from strict 11-observational H5 subset); PCA 10->8 inside fold."
+
+  - dataset_id: "wine_class1_vs_rest"
+    source: "sklearn"
+    source_id: "load_wine"
+    version: "sklearn-1.10.0"
+    license: "BSD-3-Clause (UCI / scikit-learn)"
+    external_origin_type: "observational"
+    domain: "chemistry"
+    n_samples_raw: 178
+    n_features_raw: 13
+    n_features_target: 8
+    positive_label: "1"
+    zero_to_nan_cols: []
+    subsample_variants: ["full"]
+    raw_sha256: "33aa2435ddb94fe43829a1dec8f7ac5487ec57654a284e1fb9680400c8f27d76"
+    notes: "Explicit 1-vs-rest target: class 1 (N=71) vs classes 0+2 (N=107); full dataset; PCA 13->8 inside fold."
+
+  - dataset_id: "breast_cancer_wisconsin"
+    source: "sklearn"
+    source_id: "load_breast_cancer"
+    version: "sklearn-1.10.0"
+    license: "BSD-3-Clause (UCI / scikit-learn)"
+    external_origin_type: "observational"
+    domain: "medicine"
+    n_samples_raw: 569
+    n_features_raw: 30
+    n_features_target: 8
+    positive_label: "0"
+    zero_to_nan_cols: []
+    subsample_variants: ["primary"]
+    raw_sha256: "4d15e6f19b21f1cd00f0b8ef45442db97b9133e78178f78e123d945c661cbc35"
+    notes: "Positive label '0' = malignant; PCA 30->8 inside fold; stratified N=300 primary subsample."
+
+  - dataset_id: "ionosphere"
+    source: "openml"
+    source_id: 59
+    version: "1"
+    license: "Public (UCI / OpenML)"
+    external_origin_type: "observational"
+    domain: "radar"
+    n_samples_raw: 351
+    n_features_raw: 34
+    n_features_target: 8
+    positive_label: "g"
+    zero_to_nan_cols: []
+    subsample_variants: ["primary"]
+    raw_sha256: "f747fd4606a938c60e350a8cb61256c6c7e174ff3e5f62047539b014f378c215"
+    notes: "Constant column (a02) removed automatically inside each fold; PCA ->8; stratified N=300."
+
+  - dataset_id: "qsar_biodegradation"
+    source: "openml"
+    source_id: 1494
+    version: "1"
+    license: "Public (UCI / OpenML)"
+    external_origin_type: "observational"
+    domain: "cheminformatics"
+    n_samples_raw: 1055
+    n_features_raw: 41
+    n_features_target: 8
+    positive_label: "2"
+    zero_to_nan_cols: []
+    subsample_variants: ["primary"]
+    raw_sha256: "a0162f80629ae2cc036595970fe17af85a0cf2bc26ae87b6de116cc34b83fcb4"
+    notes: "1 row per unique molecule; PCA 41->8 inside fold; stratified N=300 primary subsample."
+
+  - dataset_id: "spambase"
+    source: "openml"
+    source_id: 44
+    version: "1"
+    license: "Public (UCI / OpenML)"
+    external_origin_type: "observational"
+    domain: "text_frequencies"
+    n_samples_raw: 4601
+    n_features_raw: 57
+    n_features_target: 8
+    positive_label: "1"
+    zero_to_nan_cols: []
+    subsample_variants: ["primary", "sens_1", "sens_2"]
+    raw_sha256: "3f3778826eb403507ecbc8a6b243885bef567eda2138aaa88c9ea19d8865d040"
+    notes: "Curated email collection (external validity caveat noted); PCA 57->8 inside fold; includes sens_1/sens_2."

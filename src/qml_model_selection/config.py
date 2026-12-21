@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class NoiseLevelsConfig(BaseModel):
@@ -188,6 +191,77 @@ def load_classical_catalog(path: Path | str) -> ClassicalCatalogConfig:
     return ClassicalCatalogConfig.model_validate(raw)
 
 
+class RealDatasetSpec(BaseModel):
+    """Specification and pinned provenance for one external real dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_id: str
+    source: Literal["openml", "sklearn", "uci"]
+    source_id: str | int
+    version: str
+    license: str
+    external_origin_type: Literal["observational", "monte_carlo_sim"]
+    domain: str
+    n_samples_raw: int = Field(gt=0)
+    n_features_raw: int = Field(ge=4)
+    n_features_target: Literal[4, 8]
+    positive_label: str
+    zero_to_nan_cols: list[str] = Field(default_factory=list)
+    subsample_variants: list[Literal["full", "primary", "sens_1", "sens_2"]] = Field(min_length=1)
+    url: str | None = None
+    raw_sha256: str | None = None
+    notes: str = ""
+
+    @model_validator(mode="after")
+    def _validate_real_spec(self) -> RealDatasetSpec:
+        if self.n_features_raw < self.n_features_target:
+            raise ValueError(
+                f"Dataset '{self.dataset_id}' has n_features_raw={self.n_features_raw} "
+                f"< n_features_target={self.n_features_target} (artificial padding forbidden)."
+            )
+        if len(self.subsample_variants) != len(set(self.subsample_variants)):
+            raise ValueError(
+                f"Duplicate subsample_variants in dataset '{self.dataset_id}'."
+            )
+        if self.source == "uci" and not (self.url and self.url.strip()):
+            raise ValueError(
+                f"UCI dataset '{self.dataset_id}' must specify a non-empty url."
+            )
+        if self.raw_sha256 is not None and not _SHA256_RE.match(self.raw_sha256):
+            raise ValueError(
+                f"Dataset '{self.dataset_id}' raw_sha256 must be 64 lowercase hex characters."
+            )
+        return self
+
+
+class RealBenchmarkConfig(BaseModel):
+    """Top-level configuration for the external real dataset benchmark."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    spec_version: str
+    master_seed: int = Field(ge=0)
+    subsample_n: int = Field(default=300, gt=0)
+    n_outer_folds: int = Field(default=5, ge=2)
+    n_inner_folds: int = Field(default=3, ge=2)
+    datasets: list[RealDatasetSpec] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_unique_dataset_ids(self) -> RealBenchmarkConfig:
+        ids = [d.dataset_id for d in self.datasets]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Duplicate dataset_id detected in real benchmark config.")
+        return self
+
+
+def load_real_config(path: Path | str) -> RealBenchmarkConfig:
+    """Load and strictly validate a real benchmark YAML configuration."""
+    with Path(path).open("r", encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh)
+    return RealBenchmarkConfig.model_validate(raw)
+
+
 class ExperimentConfig(BaseModel):
     """Configuration for a benchmark execution (pilot, full synthetic, or external real)."""
 
@@ -198,10 +272,13 @@ class ExperimentConfig(BaseModel):
     dataset_source: Literal["synthetic", "real"] = "synthetic"
     datasets_dir: str
     synthetic_config_path: str | None = "configs/datasets/synthetic_v1.yaml"
+    real_config_path: str | None = None
     quantum_catalog_path: str = "configs/models/quantum_catalog_v1.yaml"
     classical_catalog_path: str = "configs/models/classical_v1.yaml"
     family_ids: list[str] | None = None
     profile_ids: list[str] | None = None
+    dataset_ids: list[str] | None = None
+    subsample_variant_ids: list[str] | None = None
     quantum_config_ids: list[str] | None = None
     classical_config_ids: list[str] | None = None
     vqc_init_seeds: list[int] = Field(default_factory=lambda: [0, 1, 2], min_length=1)

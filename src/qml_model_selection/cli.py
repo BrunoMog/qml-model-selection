@@ -11,6 +11,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from qml_model_selection.benchmark.real import prepare_real_datasets
 from qml_model_selection.benchmark.splits import (
     DatasetSplits,
     build_nested_splits,
@@ -22,6 +23,7 @@ from qml_model_selection.config import (
     load_classical_catalog,
     load_experiment_config,
     load_quantum_catalog,
+    load_real_config,
     load_synthetic_config,
 )
 from qml_model_selection.features import (
@@ -142,13 +144,84 @@ def prepare_synthetic(
     )
 
 
+@app.command("prepare-real")
+def prepare_real(
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            help="Path to the real benchmark YAML manifest configuration.",
+        ),
+    ] = Path("configs/datasets/real_manifest.yaml"),
+    output_dir: Annotated[
+        Path,
+        typer.Option(
+            "--output-dir",
+            help="Directory where prepared .npz bundles, raw cache, and manifests will be saved.",
+        ),
+    ] = Path("artifacts/datasets_cache/real_v1"),
+    allow_unpinned_sha: Annotated[
+        bool,
+        typer.Option(
+            "--allow-unpinned-sha",
+            help="Allow fetching datasets without pinned raw_sha256 to discover hashes.",
+        ),
+    ] = False,
+    offline_only: Annotated[
+        bool,
+        typer.Option(
+            "--offline-only",
+            help="Require all openml/uci raw datasets to exist in local raw_cache (no network).",
+        ),
+    ] = False,
+) -> None:
+    """Ingest, clean, subsample, and lock SHA-256 manifests for external real datasets."""
+    cfg = load_real_config(config)
+    manifest, manifest_path, splits_path = prepare_real_datasets(
+        cfg,
+        output_dir,
+        allow_unpinned_sha=allow_unpinned_sha,
+        offline_only=offline_only,
+    )
+
+    table = Table(title=f"Prepared Real Datasets ({manifest['n_datasets']} bundles)")
+    table.add_column("Dataset", style="cyan")
+    table.add_column("Variant")
+    table.add_column("N", justify="right")
+    table.add_column("d_raw->tgt", justify="right")
+    table.add_column("NaNs", justify="right")
+    table.add_column("MinRatio", justify="right")
+    table.add_column("raw_sha256[:12]")
+
+    for entry in manifest["datasets"].values():
+        table.add_row(
+            str(entry["dataset_id"]),
+            str(entry["subsample_variant_id"]),
+            str(entry["n_samples"]),
+            f"{entry['n_features_raw']}->{entry['n_features_target']}",
+            str(entry["n_nan_values"]),
+            f"{entry['observed_minority_ratio']:.4f}",
+            str(entry["raw_sha256"])[:12],
+        )
+    console.print(table)
+    console.print(
+        f"[green]Prepared {manifest['n_datasets']} real bundles "
+        f"({manifest['n_unique_datasets']} unique datasets)[/green] in [bold]{output_dir}[/bold]\n"
+        f"  - manifest: {manifest_path}\n"
+        f"  - splits:   {splits_path}"
+    )
+
+
 @app.command("extract-features")
 def extract_features(
     datasets_dir: Annotated[
         Path,
         typer.Option(
             "--datasets-dir",
-            help="Directory containing synthetic_manifest.json, splits_manifest.json, and .npz.",
+            help=(
+                "Directory containing synthetic_manifest.json or real_prepared_manifest.json, "
+                "splits_manifest.json, and .npz datasets."
+            ),
         ),
     ] = Path("artifacts/datasets_cache/synthetic_v1"),
     output_dir: Annotated[
@@ -174,7 +247,21 @@ def extract_features(
     ] = None,
 ) -> None:
     """Extract meta-features (pre-PCA) strictly on outer training folds."""
-    manifest = read_json(datasets_dir / "synthetic_manifest.json")
+    syn_manifest_path = datasets_dir / "synthetic_manifest.json"
+    real_manifest_path = datasets_dir / "real_prepared_manifest.json"
+    has_syn = syn_manifest_path.exists()
+    has_real = real_manifest_path.exists()
+    if has_syn and has_real:
+        raise typer.BadParameter(
+            f"Ambiguous datasets directory '{datasets_dir}': contains both "
+            "synthetic_manifest.json and real_prepared_manifest.json."
+        )
+    if not has_syn and not has_real:
+        raise typer.BadParameter(
+            f"No dataset manifest found in '{datasets_dir}'. Expected "
+            "synthetic_manifest.json or real_prepared_manifest.json."
+        )
+    manifest = read_json(syn_manifest_path if has_syn else real_manifest_path)
     splits_map = load_splits_manifest(datasets_dir / "splits_manifest.json")
     master_seed = int(manifest["master_seed"])
 
@@ -190,10 +277,12 @@ def extract_features(
     per_fold_frames: list[pd.DataFrame] = []
     agg_frames: list[pd.DataFrame] = []
 
-    for ds_id, entry in items:
+    for entry_key, entry in items:
+        ds_id = str(entry.get("dataset_id", entry_key))
         variant_id = str(entry["subsample_variant_id"])
         splits_key = f"{ds_id}__{variant_id}"
         ds_splits = splits_map[splits_key]
+        d_model = int(entry.get("n_features_target", entry["d_total"]))
         npz_path = datasets_dir / str(entry["path"])
         with np.load(npz_path) as data:
             X = data["X"]
@@ -204,7 +293,7 @@ def extract_features(
             y,
             ds_splits,
             extractors,
-            d_model=int(entry["d_total"]),
+            d_model=d_model,
             master_seed=master_seed,
         )
         per_fold_frames.append(pf_df)
@@ -308,19 +397,17 @@ def run_benchmark(
 ) -> None:
     """Execute a benchmark experiment with atomic checkpoints and consolidation."""
     exp_cfg = load_experiment_config(config)
-    if exp_cfg.dataset_source != "synthetic":
-        raise typer.BadParameter(
-            f"dataset_source='{exp_cfg.dataset_source}' is not yet supported by run-benchmark "
-            "(external real dataset runner is scheduled for Stage 5)."
-        )
-
     datasets_dir = Path(exp_cfg.datasets_dir)
-    manifest_file = datasets_dir / "synthetic_manifest.json"
+    if exp_cfg.dataset_source == "synthetic":
+        manifest_file = datasets_dir / "synthetic_manifest.json"
+        prep_hint = "Run 'qml-msl prepare-synthetic' first."
+    else:
+        manifest_file = datasets_dir / "real_prepared_manifest.json"
+        prep_hint = "Run 'qml-msl prepare-real' first."
     splits_file = datasets_dir / "splits_manifest.json"
     if not manifest_file.exists() or not splits_file.exists():
         raise typer.BadParameter(
-            f"Prepared dataset manifests not found in '{datasets_dir}'. "
-            f"Run 'qml-msl prepare-synthetic' first."
+            f"Prepared dataset manifests not found in '{datasets_dir}'. {prep_hint}"
         )
 
     env_manifest = collect_environment_manifest(Path.cwd())
@@ -368,24 +455,58 @@ def run_benchmark(
             bucket = kernel_pairs_by_enc.setdefault(m.encoding_family, {})
             bucket[m.paradigm] = m
 
-    known_family_ids = {str(e["family_id"]) for e in ds_manifest["datasets"].values()}
-    known_profile_ids = {str(e["profile_id"]) for e in ds_manifest["datasets"].values()}
-    if exp_cfg.family_ids is not None:
-        unknown_f = sorted(set(exp_cfg.family_ids) - known_family_ids)
-        if unknown_f:
-            raise typer.BadParameter(f"Unknown family_ids: {unknown_f}.")
-    if exp_cfg.profile_ids is not None:
-        unknown_p = sorted(set(exp_cfg.profile_ids) - known_profile_ids)
-        if unknown_p:
-            raise typer.BadParameter(f"Unknown profile_ids: {unknown_p}.")
-
-    selected_entries = []
-    for ds_id, entry in sorted(ds_manifest["datasets"].items()):
-        if exp_cfg.family_ids is not None and entry["family_id"] not in exp_cfg.family_ids:
-            continue
-        if exp_cfg.profile_ids is not None and entry["profile_id"] not in exp_cfg.profile_ids:
-            continue
-        selected_entries.append((ds_id, entry))
+    selected_entries: list[tuple[str, dict[str, Any]]] = []
+    if exp_cfg.dataset_source == "synthetic":
+        known_family_ids = {str(e["family_id"]) for e in ds_manifest["datasets"].values()}
+        known_profile_ids = {str(e["profile_id"]) for e in ds_manifest["datasets"].values()}
+        if exp_cfg.family_ids is not None:
+            unknown_f = sorted(set(exp_cfg.family_ids) - known_family_ids)
+            if unknown_f:
+                raise typer.BadParameter(f"Unknown family_ids: {unknown_f}.")
+        if exp_cfg.profile_ids is not None:
+            unknown_p = sorted(set(exp_cfg.profile_ids) - known_profile_ids)
+            if unknown_p:
+                raise typer.BadParameter(f"Unknown profile_ids: {unknown_p}.")
+        if exp_cfg.dataset_ids is not None or exp_cfg.subsample_variant_ids is not None:
+            raise typer.BadParameter(
+                "dataset_ids and subsample_variant_ids are only valid for dataset_source='real'."
+            )
+        for entry_key, entry in sorted(ds_manifest["datasets"].items()):
+            if exp_cfg.family_ids is not None and entry["family_id"] not in exp_cfg.family_ids:
+                continue
+            if exp_cfg.profile_ids is not None and entry["profile_id"] not in exp_cfg.profile_ids:
+                continue
+            selected_entries.append((str(entry.get("dataset_id", entry_key)), entry))
+    else:
+        if exp_cfg.family_ids is not None or exp_cfg.profile_ids is not None:
+            raise typer.BadParameter(
+                "family_ids and profile_ids are not allowed for dataset_source='real'."
+            )
+        known_dataset_ids = {
+            str(e.get("dataset_id", k)) for k, e in ds_manifest["datasets"].items()
+        }
+        known_variant_ids = {
+            str(e["subsample_variant_id"]) for e in ds_manifest["datasets"].values()
+        }
+        if exp_cfg.dataset_ids is not None:
+            unknown_d = sorted(set(exp_cfg.dataset_ids) - known_dataset_ids)
+            if unknown_d:
+                raise typer.BadParameter(f"Unknown dataset_ids: {unknown_d}.")
+        if exp_cfg.subsample_variant_ids is not None:
+            unknown_v = sorted(set(exp_cfg.subsample_variant_ids) - known_variant_ids)
+            if unknown_v:
+                raise typer.BadParameter(f"Unknown subsample_variant_ids: {unknown_v}.")
+        for entry_key, entry in sorted(ds_manifest["datasets"].items()):
+            ds_id = str(entry.get("dataset_id", entry_key))
+            variant_id = str(entry["subsample_variant_id"])
+            if exp_cfg.dataset_ids is not None and ds_id not in exp_cfg.dataset_ids:
+                continue
+            if (
+                exp_cfg.subsample_variant_ids is not None
+                and variant_id not in exp_cfg.subsample_variant_ids
+            ):
+                continue
+            selected_entries.append((ds_id, entry))
 
     if not selected_entries:
         raise typer.BadParameter("Experiment selects zero datasets.")
@@ -401,15 +522,27 @@ def run_benchmark(
         variant_id = str(entry["subsample_variant_id"])
         splits_key = f"{ds_id}__{variant_id}"
         ds_splits = splits_map[splits_key]
+        if exp_cfg.dataset_source == "synthetic":
+            n_features_target = int(entry["d_total"])
+            n_features_raw = int(entry["d_total"])
+            ext_origin = str(entry["dataset_source"])
+            family_id = str(entry["family_id"])
+            profile_id = str(entry["profile_id"])
+        else:
+            n_features_target = int(entry["n_features_target"])
+            n_features_raw = int(entry["n_features_raw"])
+            ext_origin = str(entry["external_origin_type"])
+            family_id = ds_id
+            profile_id = "real"
         ref = DatasetBundleRef(
             dataset_id=ds_id,
             subsample_variant_id=variant_id,
             dataset_source=str(entry["dataset_source"]),
-            family_id=str(entry["family_id"]),
-            profile_id=str(entry["profile_id"]),
-            n_features_target=int(entry["d_total"]),
-            n_features_raw=int(entry["d_total"]),
-            external_origin_type=str(entry["dataset_source"]),
+            family_id=family_id,
+            profile_id=profile_id,
+            n_features_target=n_features_target,
+            n_features_raw=n_features_raw,
+            external_origin_type=ext_origin,
             dataset_sha256=str(entry["dataset_sha256"]),
             npz_path=str(datasets_dir / str(entry["path"])),
             splits_path=str(splits_file),
@@ -512,11 +645,13 @@ def run_benchmark(
                 )
 
     expected_specs = expected_checkpoint_specs(kernel_jobs, vqc_jobs, classical_jobs)
+    unique_ds_count = len({ds_id for ds_id, _ in selected_entries})
     run_manifest = {
         "experiment_id": exp_cfg.experiment_id,
         "experiment_config": exp_cfg.model_dump(),
         "environment": env_manifest,
         "n_datasets": len(selected_entries),
+        "n_unique_datasets": unique_ds_count,
         "n_quantum_models": len(q_models),
         "n_classical_models": len(c_models),
         "vqc_init_seeds": exp_cfg.vqc_init_seeds,
