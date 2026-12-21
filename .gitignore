@@ -1,2 +1,30 @@
-# Ignorar pasta trash e arquivos temporários
+# Python & packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Jupyter & local scratch
+.ipynb_checkpoints/
 trash/
+.DS_Store
+.vscode/
+.idea/
+
+# Experiment outputs & local caches
+artifacts/
+
+# Local reference & audit files (not part of the new repository)
+notes.txt
+relatorio_final_pibic_assinado_assinado.pdf
+.licenses/
