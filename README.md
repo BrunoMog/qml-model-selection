@@ -2,8 +2,6 @@
 
 Um projeto independente de pesquisa e portfólio que investiga **como recomendar e ranquear modelos de Aprendizado de Máquina Quântico (QML)** para classificação binária — sem precisar rodar todos os circuitos a cada novo dataset.
 
-O projeto reconstrói do zero um estudo anterior de iniciação científica, corrigindo problemas de vazamento de dados, cobertura incompleta e instabilidade de inicialização, com **13.770 execuções auditadas** (zero falhas) em **84 datasets sintéticos** e **12 datasets reais externos**.
-
 ---
 
 ## Como funciona
