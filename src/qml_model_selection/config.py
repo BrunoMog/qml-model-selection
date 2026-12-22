@@ -296,3 +296,36 @@ def load_experiment_config(path: Path | str) -> ExperimentConfig:
     with Path(path).open("r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh)
     return ExperimentConfig.model_validate(raw)
+
+
+FeatureSetName = Literal["set_a", "set_b", "set_c", "set_d"]
+
+
+class MetaLearningConfig(BaseModel):
+    """Configuration for Phase 3 meta-learning, ablations, diagnostics, and figures."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    experiment_id: str
+    spec_version: str
+    master_seed: int = Field(default=20261220, ge=0)
+    synthetic_run_dir: str = "artifacts/runs/full_synthetic_v1"
+    external_run_dir: str = "artifacts/runs/external_real_v1"
+    output_dir: str = "artifacts/runs/meta_learning_v1"
+    figures_dir: str = "docs/figures"
+    feature_sets: list[FeatureSetName] = Field(
+        default_factory=lambda: ["set_a", "set_b", "set_c", "set_d"], min_length=1
+    )
+    ablation_feature_sets: list[FeatureSetName] = Field(
+        default_factory=lambda: ["set_a", "set_b"], min_length=1
+    )
+    hit_epsilon: float = Field(default=0.01, ge=0.0)
+    bootstrap_resamples: int = Field(default=10000, ge=100)
+    n_inner_splits: int = Field(default=5, ge=2)
+
+
+def load_meta_learning_config(path: Path | str) -> MetaLearningConfig:
+    """Load and validate a meta-learning YAML configuration."""
+    with Path(path).open("r", encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh)
+    return MetaLearningConfig.model_validate(raw)

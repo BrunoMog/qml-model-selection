@@ -22,6 +22,7 @@ from qml_model_selection.benchmark.synthetic import generate_synthetic_dataset
 from qml_model_selection.config import (
     load_classical_catalog,
     load_experiment_config,
+    load_meta_learning_config,
     load_quantum_catalog,
     load_real_config,
     load_synthetic_config,
@@ -31,6 +32,8 @@ from qml_model_selection.features import (
     compute_feature_audit,
     extract_meta_features_on_folds,
 )
+from qml_model_selection.meta_learning.plotting import generate_all_figures
+from qml_model_selection.meta_learning.recommenders import run_full_meta_experiment
 from qml_model_selection.runner.audit import audit_benchmark_run
 from qml_model_selection.runner.calibration import run_isolated_calibration
 from qml_model_selection.runner.jobs import (
@@ -749,6 +752,93 @@ def audit_run(
         f"8w={proj['conservative_est_wall_hours_8_workers']:.2f} h | "
         f"16w={proj['conservative_est_wall_hours_16_workers']:.2f} h\n"
         f"Saved: {out_path}"
+    )
+
+
+@app.command("run-meta")
+def run_meta(
+    config: Annotated[
+        Path,
+        typer.Option("--config", help="Path to meta-learning YAML configuration."),
+    ] = Path("configs/experiments/meta_learning_v1.yaml"),
+    workers: Annotated[
+        int,
+        typer.Option("--workers", help="Parallel worker processes for outer LOFO/LODO folds."),
+    ] = 8,
+    skip_figures: Annotated[
+        bool,
+        typer.Option("--skip-figures", help="Skip generating PNG figures in docs/figures/."),
+    ] = False,
+) -> None:
+    """Run Phase 3 meta-learning, c_i ablations, diagnostics, and figure generation."""
+    cfg = load_meta_learning_config(config)
+    results = run_full_meta_experiment(cfg, workers=workers)
+
+    ref_fs = str(results["reference_feature_set"])
+    table = Table(title=f"LOFO-CV Summary ({ref_fs}, ablation_3)")
+    table.add_column("Model", style="cyan")
+    table.add_column("Regret", justify="right")
+    table.add_column("NormRegret", justify="right")
+    table.add_column("Hit@1", justify="right")
+    table.add_column("Hit@3", justify="right")
+    table.add_column("Kendall τ", justify="right")
+    table.add_column("Spearman ρ", justify="right")
+
+    lofo_rows = [
+        r
+        for r in results["lofo_summary"]
+        if r["feature_set"] == ref_fs and r["ablation"] == "ablation_3"
+    ]
+    for r in sorted(lofo_rows, key=lambda x: x["regret_mean"]):
+        table.add_row(
+            str(r["model_name"]),
+            f"{r['regret_mean']:.4f}",
+            f"{r['norm_regret_mean']:.4f}",
+            f"{r['hit_at_1_eps']:.3f}",
+            f"{r['hit_at_3_eps']:.3f}",
+            f"{r['kendall_tau_mean']:.3f}",
+            f"{r['spearman_rho_mean']:.3f}",
+        )
+    console.print(table)
+
+    zs_table = Table(title=f"Zero-Shot External Summary ({ref_fs}, ablation_3, all 12)")
+    zs_table.add_column("Model", style="cyan")
+    zs_table.add_column("Regret", justify="right")
+    zs_table.add_column("Hit@1", justify="right")
+    zs_table.add_column("Hit@3", justify="right")
+    zs_table.add_column("Kendall τ", justify="right")
+    zs_rows = [
+        r
+        for r in results["zeroshot_summary"]
+        if r["feature_set"] == ref_fs
+        and r["ablation"] == "ablation_3"
+        and r["subset"] == "all_12"
+    ]
+    for r in sorted(zs_rows, key=lambda x: x["regret_mean"]):
+        zs_table.add_row(
+            str(r["model_name"]),
+            f"{r['regret_mean']:.4f}",
+            f"{r['hit_at_1_eps']:.3f}",
+            f"{r['hit_at_3_eps']:.3f}",
+            f"{r['kendall_tau_mean']:.3f}",
+        )
+    console.print(zs_table)
+
+    if not skip_figures:
+        figs = generate_all_figures(
+            synthetic_run_dir=cfg.synthetic_run_dir,
+            external_run_dir=cfg.external_run_dir,
+            meta_results=results,
+            meta_output_dir=cfg.output_dir,
+            figures_dir=cfg.figures_dir,
+        )
+        console.print(
+            f"[green]Generated {len(figs)} figures[/green] in [bold]{cfg.figures_dir}[/bold]"
+        )
+
+    console.print(
+        f"[green]Meta-learning '{cfg.experiment_id}' completed[/green] "
+        f"in {results['runtime_sec']:.1f}s -> {cfg.output_dir}/meta_results.json"
     )
 
 

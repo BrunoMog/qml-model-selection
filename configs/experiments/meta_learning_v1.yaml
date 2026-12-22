@@ -1,0 +1,18 @@
+experiment_id: "meta_learning_v1"
+spec_version: "v1.0.0"
+master_seed: 20261220
+synthetic_run_dir: "artifacts/runs/full_synthetic_v1"
+external_run_dir: "artifacts/runs/external_real_v1"
+output_dir: "artifacts/runs/meta_learning_v1"
+figures_dir: "docs/figures"
+feature_sets:
+  - "set_a"
+  - "set_b"
+  - "set_c"
+  - "set_d"
+ablation_feature_sets:
+  - "set_a"
+  - "set_b"
+hit_epsilon: 0.01
+bootstrap_resamples: 10000
+n_inner_splits: 5
